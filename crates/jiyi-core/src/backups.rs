@@ -165,7 +165,11 @@ impl Inventory {
             return Err(io::Error::last_os_error());
         }
         let stat = unsafe { stat.assume_init() };
-        if stat.st_dev as u64 != self.device {
+        #[cfg(target_os = "linux")]
+        let device = stat.st_dev;
+        #[cfg(not(target_os = "linux"))]
+        let device = stat.st_dev as u64;
+        if device != self.device {
             return Ok(());
         }
         let directory = match stat.st_mode & libc::S_IFMT {

@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/jiyi-core",
+    "crates/jiyi-engine",
+    "crates/jiyi-app",
+    "crates/jiyi-cli",
+    "crates/jiyi-device",
+    "crates/jiyi-ui",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0-Beta-1"
+edition = "2021"
+license = "PolyForm-Noncommercial-1.0.0"
+authors = ["backkomtom (https://github.com/backkomtom)"]
+repository = "https://github.com/backkomtom/jiyi-recovery"
+rust-version = "1.97"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 4
+panic = "unwind"
+
+[patch.crates-io]
+# 允许通过 JIYI_GL_API=egl|glx 选择 OpenGL 接口，规避部分显卡驱动上的 GLX 崩溃
+glutin-winit = { path = "vendor/glutin-winit" }

@@ -1,0 +1,16 @@
+辑佚数据恢复 / Jiyi Recovery
+Required Notice: Copyright 2026 backkomtom (https://github.com/backkomtom)
+https://github.com/backkomtom/jiyi-recovery
+
+PolyForm Noncommercial License 1.0.0
+https://polyformproject.org/licenses/noncommercial/1.0.0
+本软件为源码可见（source-available）软件，非 OSI 认可的开源许可证；许可仅允许许可原文规定的
+非商业用途，商业使用需另行取得维护者授权。
+
+第三方组件、字体、图标与元数据的版权和许可，见随包的 THIRD-PARTY-NOTICES.txt、
+THIRD-PARTY-LICENSES.txt 及其中列出的许可文本（源码树中为 assets/legal/third-party.txt
+与 assets/legal/third-party-full.txt）。
+
+致谢：感谢 Rust 社区与所有开源依赖的作者、Inter / Noto Sans SC / JetBrains Mono 等字体的作者，
+以及公开文件系统规范与数据恢复社区的研究成果。完整致谢见 THIRD-PARTY-NOTICES.txt；
+致谢不表示被致谢方对本项目的认可、赞助、合作或担保。

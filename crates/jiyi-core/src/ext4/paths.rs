@@ -1,0 +1,595 @@
+use super::*;
+
+#[derive(Clone)]
+struct Link {
+    parent: usize,
+    name: String,
+    seq: Option<Tx>,
+    direct: bool,
+    active: bool,
+    directory: bool,
+}
+
+impl Link {
+    fn rank(&self) -> (u8, Option<Tx>) {
+        // Never let slack belonging to an older incarnation of a live inode
+        // override its current name. For deleted objects prefer a journaled
+        // entry from before unlink over an unsequenced remnant.
+        let rank = match (self.direct, self.seq) {
+            (true, None) if self.active => 5,
+            (true, Some(_)) => 4,
+            (true, None) => 3,
+            (false, None) => 2,
+            (false, Some(_)) => 1,
+        };
+        (rank, self.seq)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct DirectoryIndex {
+    links: HashMap<usize, Vec<Link>>,
+    parents: HashMap<usize, usize>,
+    count: usize,
+    // Isolate verified snapshots from the live tree used by Trash and WPS.
+    history: BTreeMap<(usize, Tx), Vec<Link>>,
+    owners: BTreeMap<(usize, Tx), usize>,
+    historical_count: usize,
+}
+
+pub(super) struct PathInfo {
+    pub path: String,
+    pub state: &'static str,
+    pub proof: String,
+    pub alternates: Vec<String>,
+}
+
+type Trash = HashMap<String, String>;
+
+impl PathInfo {
+    pub fn apply_trash(&mut self, trash: &Trash) -> bool {
+        if self.state != "full" {
+            return false;
+        }
+        let Some((base, rest)) = trash_entry(&self.path, "files") else {
+            return false;
+        };
+        let (first, tail) = rest.split_once('/').unwrap_or((rest, ""));
+        let key = format!("{base}/files/{first}");
+        let Some(path) = trash.get(&key) else {
+            return false;
+        };
+        self.path = if tail.is_empty() {
+            path.clone()
+        } else {
+            format!("{path}/{tail}")
+        };
+        self.proof = "回收站记录中的删除前位置".to_owned();
+        true
+    }
+}
+
+fn trash_entry<'a>(path: &'a str, subdir: &str) -> Option<(&'a str, &'a str)> {
+    let (base, rest) = path.split_once(&format!("/{subdir}/"))?;
+    let name = base.rsplit('/').next()?;
+    let uid = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    let valid = name == "Trash"
+        || name.strip_prefix(".Trash-").is_some_and(uid)
+        || (uid(name) && base.rsplit('/').nth(1) == Some(".Trash"));
+    valid.then_some((base, rest))
+}
+
+// freedesktop.org Trash specification. A decoded path is an export label
+// only: never open it on the running host or resolve a parent component.
+fn trash_path(bytes: &[u8]) -> Option<String> {
+    let mut lines = std::str::from_utf8(bytes).ok()?.lines();
+    if lines.next()? != "[Trash Info]" {
+        return None;
+    }
+    let raw = lines.find_map(|s| s.strip_prefix("Path="))?;
+    let mut decoded = Vec::new();
+    let mut chars = raw.bytes();
+    while let Some(c) = chars.next() {
+        if c == b'%' {
+            let high = (chars.next()? as char).to_digit(16)?;
+            let low = (chars.next()? as char).to_digit(16)?;
+            decoded.push((high * 16 + low) as u8);
+        } else {
+            decoded.push(c);
+        }
+    }
+    let text = String::from_utf8(decoded).ok()?;
+    let path = text.trim_matches('/');
+    if path.len() > 4096
+        || path.chars().any(char::is_control)
+        || path.split('/').any(|s| matches!(s, "" | "." | ".."))
+    {
+        return None;
+    }
+    Some(path.to_owned())
+}
+
+impl DirectoryIndex {
+    pub fn has_parent(&self, id: usize) -> bool {
+        self.parents.contains_key(&id)
+    }
+
+    pub fn checksum(&self, b: &[u8], id: usize, fs: &Fs, generation: usize) -> bool {
+        let Some(seed) = fs.seed else { return true };
+        let tail = b.len() - 12;
+        if b[tail..tail + 8] != [0, 0, 0, 0, 12, 0, 0, 222] {
+            return false;
+        }
+        let seed = crc32c(
+            crc32c(seed, &(id as u32).to_le_bytes()),
+            &(generation as u32).to_le_bytes(),
+        );
+        crc32c(seed, &b[..tail]) == le(b, tail + 8) as u32
+    }
+
+    pub fn check_owner(&self, b: &[u8], id: usize, fs: &Fs, generation: usize) -> bool {
+        let parent = le(b, 12);
+        le(b, 0) == id
+            && b[4..9] == [12, 0, 1, 2, b'.']
+            && b[18..22] == [2, 2, b'.', b'.']
+            && (parent == 2 || (11..=fs.ipg * fs.groups.len()).contains(&parent))
+            && u16le(b, 16) >= 12
+            && u16le(b, 16) <= fs.bs - 12
+            && self.checksum(b, id, fs, generation)
+    }
+
+    pub fn add_block(
+        &mut self,
+        b: &[u8],
+        parent: usize,
+        seq: Option<Tx>,
+        fs: &Fs,
+    ) -> io::Result<()> {
+        // Include the work of scanning slack, even when it yields no names.
+        fs.src.budget.probes(b.len().div_ceil(16))?;
+        let snapshot = seq.filter(|tx| tx.verified && fs.seed.is_some());
+        if le(b, 0) == parent && b[4..9] == [12, 0, 1, 2, b'.'] && b[18..22] == [2, 2, b'.', b'.'] {
+            if seq.is_none() {
+                self.parents.insert(parent, le(b, 12));
+            } else {
+                if let Some(tx) = snapshot {
+                    self.owners
+                        .entry((parent, tx))
+                        .and_modify(|p| {
+                            if *p != le(b, 12) {
+                                *p = 0;
+                            }
+                        })
+                        .or_insert(le(b, 12));
+                }
+            }
+        }
+        // Parse the actual record chain and search only its padding for
+        // displaced entries. A record spanning its enclosing boundary is invalid.
+        let mut next = 0;
+        let mut i = 0;
+        while i + 8 <= b.len() && self.count < 2_000_000 {
+            let direct = i == next;
+            let size = u16le(b, i + 4);
+            let len = b[i + 6] as usize;
+            let id = le(b, i);
+            let end = i + size;
+            let limit = if direct { b.len() } else { next };
+            if size < 8 + len || !size.is_multiple_of(4) || end > limit {
+                if direct {
+                    break;
+                }
+                i += 4;
+                continue;
+            }
+            if direct {
+                next = end;
+            }
+            let kind = b[i + 7];
+            let raw = &b[i + 8..i + 8 + len];
+            let stride = (8 + len).next_multiple_of(4);
+            i += if direct { stride } else { 4 };
+            if id < 11
+                || id > fs.ipg * fs.groups.len()
+                || len == 0
+                || kind > 2
+                || raw.contains(&0)
+                || raw.contains(&b'/')
+                || raw == b"."
+                || raw == b".."
+            {
+                continue;
+            }
+            let active = fs.live(id)?;
+            let item = Link {
+                parent,
+                name: String::from_utf8_lossy(raw).into_owned(),
+                seq,
+                direct,
+                active,
+                directory: kind == 2,
+            };
+            if let Some(tx) = snapshot {
+                if direct && (kind == 2 || !active) && self.historical_count < 250_000 {
+                    let entries = self.history.entry((id, tx)).or_default();
+                    if entries.len() < 16
+                        && !entries
+                            .iter()
+                            .any(|old| old.parent == parent && old.name == item.name)
+                    {
+                        entries.push(item.clone());
+                        self.historical_count += 1;
+                    }
+                }
+            }
+            if active && (!direct || seq.is_some() || !fs.live(parent)?) {
+                continue;
+            }
+            let links = self.links.entry(id).or_default();
+            if let Some(existing) = links
+                .iter_mut()
+                .find(|l| l.parent == parent && l.name == item.name)
+            {
+                if existing.rank() < item.rank() {
+                    *existing = item;
+                }
+            } else if links.len() < 16 {
+                self.count += 1;
+                links.push(item);
+            } else {
+                continue;
+            }
+            links.sort_by_key(|l| std::cmp::Reverse(l.rank()));
+        }
+        Ok(())
+    }
+
+    pub fn find_orphans(
+        &mut self,
+        fs: &Fs,
+        journal: &Copies,
+        missing: &mut HashMap<usize, usize>,
+        manual: bool,
+    ) -> Result<()> {
+        // Directory copies can survive in committed transactions even when
+        // neither the current nor a logged directory inode points to them.
+        for (&block, copies) in journal {
+            if missing.is_empty() {
+                break;
+            }
+            if fs.allocated(block)? {
+                continue;
+            }
+            for &(seq, pos) in copies {
+                fs.src.budget.directory(fs.bs)?;
+                let data = fs.src.read(pos, fs.bs)?;
+                let id = le(&data, 0);
+                if let Some(&generation) = missing.get(&id) {
+                    if self.check_owner(&data, id, fs, generation) {
+                        self.add_block(&data, id, Some(seq), fs)?;
+                    }
+                }
+            }
+        }
+        if !manual {
+            return Ok(());
+        }
+        // Only the explicit name search pays for a pass over free space.
+        let mut block = fs.first;
+        let mut report = 0;
+        while block < fs.total && !missing.is_empty() {
+            if block >= report {
+                fs.src
+                    .emit(json!({"position":fs.src.size/2+block*fs.bs/2}))?;
+                report = block + 8 * MIB / fs.bs;
+            }
+            if fs.allocated(block)? {
+                block += 1;
+                continue;
+            }
+            let start = block;
+            while block < fs.total && block - start < MIB / fs.bs && !fs.allocated(block)? {
+                block += 1;
+            }
+            let chunk = fs.src.read_data(start * fs.bs, (block - start) * fs.bs)?;
+            for b in chunk.chunks_exact(fs.bs) {
+                if b[4..9] != [12, 0, 1, 2, b'.'] {
+                    continue;
+                }
+                let id = le(b, 0);
+                if let Some(&generation) = missing.get(&id) {
+                    if self.check_owner(b, id, fs, generation) {
+                        self.add_block(b, id, None, fs)?;
+                        missing.remove(&id);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn logged_files(&self) -> impl Iterator<Item = (usize, Tx)> + '_ {
+        self.history.iter().rev().filter_map(|(&(id, tx), links)| {
+            (!links[0].active && !links[0].directory).then_some((id, tx))
+        })
+    }
+
+    pub fn resolve(&self, id: usize) -> PathInfo {
+        self.resolve_at(id, None)
+    }
+
+    pub fn resolve_at(&self, id: usize, required: Option<Tx>) -> PathInfo {
+        let mut info = PathInfo {
+            path: format!("inode_{id}.bin"),
+            state: "unknown",
+            proof: String::new(),
+            alternates: vec![],
+        };
+        let links = self.links.get(&id).map_or(&[][..], Vec::as_slice);
+        let tx = required.or_else(|| links.first().and_then(|l| l.seq));
+        if let Some(tx) = tx {
+            if let Some(entries) = self.history.get(&(id, tx)) {
+                for link in entries {
+                    self.trace(id, link, Some(tx), &mut info);
+                }
+            }
+        }
+        for link in links {
+            if required.is_none() || (link.direct && link.seq == required) {
+                self.trace(id, link, None, &mut info);
+            }
+        }
+        info
+    }
+
+    fn trace(&self, id: usize, link: &Link, tx: Option<Tx>, info: &mut PathInfo) {
+        let mut parts = vec![link.name.as_str()];
+        let mut at = link.parent;
+        let mut seen = HashSet::from([id]);
+        let mut historical = false;
+        let mut fallback = false;
+        while at != 2 && parts.len() <= 64 && seen.insert(at) {
+            // Both directions must agree. A moved directory's current '..'
+            // cannot identify its parent at an earlier transaction.
+            let old = tx.and_then(|t| {
+                let owner = self.owners.get(&(at, t))?;
+                self.history
+                    .get(&(at, t))?
+                    .iter()
+                    .find(|l| l.directory && l.parent == *owner)
+            });
+            let next = if let Some(old) = old {
+                historical = true;
+                old
+            } else {
+                let parent = tx
+                    .and_then(|t| self.owners.get(&(at, t)))
+                    .or_else(|| self.parents.get(&at));
+                let Some(next) = self.links.get(&at).and_then(|options| {
+                    options.iter().find(|l| {
+                        parent.is_none_or(|p| l.parent == *p)
+                            && tx.is_none_or(|t| l.seq.is_none_or(|s| s == t))
+                    })
+                }) else {
+                    break;
+                };
+                fallback |= link.seq.is_some();
+                next
+            };
+            parts.push(&next.name);
+            at = next.parent;
+        }
+        parts.reverse();
+        let path = parts.join("/");
+        if path.len() > 4096 {
+            return;
+        }
+        let complete = at == 2;
+        if info.state == "unknown" || (complete && info.state != "full") {
+            info.alternates.clear();
+            info.path = path;
+            info.state = if complete { "full" } else { "partial" };
+            info.proof = if let Some(seq) = link.seq {
+                format!("JBD2 目录事务 {seq}")
+            } else if link.active {
+                "当前目录项".to_owned()
+            } else {
+                "目录项残留".to_owned()
+            };
+            if historical {
+                info.proof.push_str("，同事务历史目录双向匹配");
+            }
+            if fallback {
+                info.proof.push_str("，部分上级名称取自其他记录，需核对");
+            }
+            if !complete {
+                info.proof.push_str("，上级目录缺失");
+            }
+        } else if complete == (info.state == "full")
+            && path != info.path
+            && info.alternates.len() < 16
+            && !info.alternates.contains(&path)
+        {
+            info.alternates.push(path);
+        }
+    }
+
+    pub fn wps_backups(
+        &self,
+        fs: &Fs,
+        hits: &mut BTreeMap<usize, Candidate>,
+    ) -> Result<HashMap<usize, usize>> {
+        let mut found = HashMap::new();
+        let mut roots = HashSet::new();
+        for (&id, links) in &self.links {
+            if links[0].name == "backup"
+                && links[0].direct
+                && links[0].seq.is_none()
+                && links[0].active
+            {
+                let info = self.resolve(id);
+                if info.state == "full"
+                    && format!("/{}", info.path)
+                        .ends_with("/.local/share/Kingsoft/office6/data/backup")
+                {
+                    roots.insert(id);
+                }
+            }
+        }
+        if roots.is_empty() {
+            return Ok(found);
+        }
+        for (&id, links) in &self.links {
+            let file = &links[0];
+            if !file.active || !file.direct || file.seq.is_some() || file.name.starts_with("~$") {
+                continue;
+            }
+            let mut parent = file.parent;
+            for _ in 0..24 {
+                if roots.contains(&parent) || parent == 2 {
+                    break;
+                }
+                let Some(link) = self.links.get(&parent).and_then(|ls| ls.first()) else {
+                    break;
+                };
+                if !link.direct || link.seq.is_some() || !link.active {
+                    break;
+                }
+                parent = link.parent;
+            }
+            if !roots.contains(&parent) {
+                continue;
+            }
+            let info = self.resolve(id);
+            if info.state != "full"
+                || !format!("/{}", info.path)
+                    .contains("/.local/share/Kingsoft/office6/data/backup/")
+            {
+                continue;
+            }
+            let Some(node) = fs.inode(id) else {
+                continue;
+            };
+            if !fs.valid_inode(id, &node) || u16le(&node, 0) & 0xf000 != 0x8000 {
+                continue;
+            }
+            let Some(ranges) = fs.ranges(&node) else {
+                continue;
+            };
+            if !fs.data_matches(&ranges, true)? {
+                continue;
+            }
+            if hits.len() >= MAX_HITS {
+                return Err("候选数量超过本版上限".into());
+            }
+            found.insert(id, le(&node, 16));
+            hits.insert(
+                id,
+                Candidate {
+                    id,
+                    ranges,
+                    evidence: "WPS 本地备份目录中的现存副本".to_owned(),
+                    deleted: 0,
+                    residual: false,
+                    journal_only: None,
+                },
+            );
+        }
+        Ok(found)
+    }
+
+    pub fn trash(
+        &self,
+        fs: &Fs,
+        hits: &mut BTreeMap<usize, Candidate>,
+        include_files: bool,
+    ) -> Result<Trash> {
+        let mut mappings = Trash::new();
+        for (&id, links) in &self.links {
+            if !links.iter().any(|l| l.name.ends_with(".trashinfo")) {
+                continue;
+            }
+            let info = self.resolve(id);
+            let Some((base, name)) = trash_entry(&info.path, "info") else {
+                continue;
+            };
+            let Some(stem) = name.strip_suffix(".trashinfo") else {
+                continue;
+            };
+            if stem.contains('/') || stem.is_empty() {
+                continue;
+            }
+            let ranges = if links[0].active {
+                let Some(node) = fs.inode(id) else { continue };
+                if !fs.valid_inode(id, &node) || u16le(&node, 0) & 0xf000 != 0x8000 {
+                    continue;
+                }
+                fs.ranges(&node)
+            } else {
+                hits.get(&id).map(|h| h.ranges.clone())
+            };
+            let Some(ranges) = ranges else { continue };
+            if ranges.iter().map(|r| r.1).sum::<usize>() > 16384 {
+                continue;
+            }
+            let mut bytes = Vec::new();
+            for (p, n) in ranges {
+                bytes.extend(fs.src.read(p, n)?);
+            }
+            if let Some(path) = trash_path(&bytes) {
+                mappings.insert(format!("{base}/files/{stem}"), path);
+            }
+        }
+        if mappings.is_empty() || !include_files {
+            return Ok(mappings);
+        }
+        // Include still allocated trash items in quick scan only if their
+        // specific trash entry (including a trashed parent folder) is known.
+        let mut dirs = HashSet::new();
+        for (&id, links) in &self.links {
+            if links.iter().any(|l| l.name == "files")
+                && trash_entry(&format!("{}/x", self.resolve(id).path), "files").is_some()
+            {
+                dirs.insert(id);
+            }
+        }
+        for (&id, links) in &self.links {
+            if !links[0].active || hits.contains_key(&id) {
+                continue;
+            }
+            let mut at = links[0].parent;
+            let mut depth = 0;
+            while at != 2 && depth < 64 && !dirs.contains(&at) {
+                let Some(next) = self.links.get(&at) else {
+                    break;
+                };
+                at = next[0].parent;
+                depth += 1;
+            }
+            if !dirs.contains(&at) || !self.resolve(id).apply_trash(&mappings) {
+                continue;
+            }
+            let Some(node) = fs.inode(id) else { continue };
+            if !fs.valid_inode(id, &node) || u16le(&node, 0) & 0xf000 != 0x8000 {
+                continue;
+            }
+            if let Some(ranges) = fs.ranges(&node) {
+                hits.insert(
+                    id,
+                    Candidate {
+                        id,
+                        ranges,
+                        evidence: String::new(),
+                        deleted: 0,
+                        residual: false,
+                        journal_only: None,
+                    },
+                );
+                if hits.len() > MAX_HITS {
+                    return Err("候选数量超过本版上限".into());
+                }
+            }
+        }
+        Ok(mappings)
+    }
+}

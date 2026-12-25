@@ -1,0 +1,61 @@
+name: 功能建议
+description: 提出新功能、改进建议或使用体验反馈
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢你的建议！请先搜索[已有 Issue](https://github.com/backkomtom/jiyi-recovery/issues)，避免重复。
+        **不要在公开 Issue 中提交真实磁盘镜像、路径、文件名、用户名、设备标识、密钥或他人个人信息。**
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索已有 Issue，并确认这不是重复建议
+          required: true
+        - label: 我已确认内容不包含个人隐私或敏感数据
+          required: true
+
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景或遇到的问题
+      description: 这个功能可以解决什么场景下的什么困难？
+      placeholder: 例如：在恢复某个文件系统的文件时……
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望的功能或效果
+      placeholder: 请描述你希望软件如何工作，以及可以接受的操作方式
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块（可选）
+      options:
+        - 磁盘、分区、镜像与虚拟磁盘
+        - 文件系统与组合来源
+        - 扫描、深扫与续作
+        - 预览、恢复与校验
+        - 界面、交互与主题
+        - 命令行
+        - 文档、安装与打包
+        - 其他
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 备选方案或补充信息（可选）
+      description: 是否尝试过其他办法？是否有参考的实现或文档？
+    validations:
+      required: false

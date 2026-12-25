@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig>
+  <vendor>Jiyi Recovery</vendor>
+  <action id="org.jiyi.recovery.open">
+    <description>只读访问所选磁盘或分区</description>
+    <message>辑佚需要管理员授权来只读访问您选择的块设备。</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/jiyi-recovery/jiyi-device</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">device</annotate>
+  </action>
+  <action id="org.jiyi.recovery.image">
+    <description>只读打开选定的磁盘镜像</description>
+    <message>辑佚需要管理员授权来只读打开您选择的本地镜像。</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/jiyi-recovery/jiyi-device</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">image</annotate>
+  </action>
+</policyconfig>

@@ -1,0 +1,27 @@
+[package]
+name = "jiyi-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Command-line interface for Jiyi Recovery"
+
+[[bin]]
+name = "jiyi-recover"
+path = "src/main.rs"
+
+[dependencies]
+jiyi-app = { path = "../jiyi-app" }
+libc = "0.2"
+
+[dev-dependencies]
+serde_json = "1"
+cfb = "0.10"
+aes = "0.8.4"
+xts-mode = "0.5"
+pbkdf2 = "0.12"
+sha2 = "0.10"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+crc32fast = "1"

@@ -1,0 +1,197 @@
+.TH JIYI-RECOVER 1 "2026-12-25" "辑佚数据恢复 0.1.0-Beta-1"
+.SH NAME
+jiyi-recover \- read-only file recovery and imaging
+.SH SYNOPSIS
+.B jiyi-recover
+.RB [ \-\-live ]
+.RB [ \-\-agree ]
+.I command
+.RI [ arguments ]
+.PP
+Commands include accept-license, self-test, gap-map, devices, image, formats,
+partitions, scan, list, preview, recover, report, verify, wps, lvm-list,
+md-info, luks-info and bitlocker-info.
+Use \-\-help for command options or \-\-version for the installed version.
+.SH CONSENT
+Read the user agreement and privacy policy with
+.BR "jiyi-recover accept-license" .
+If you agree, add \-\-agree before an operation to consent for that call only.
+The examples below use this option.
+.PP
+To save consent on an installed system, explicitly run
+.BR "jiyi-recover accept-license \-\-agree" .
+Subsequent operations can use this record while the terms still match.
+The installed desktop offers the same choice through an optional checkbox.
+By default, accepting the terms in the desktop covers the current run only.
+.PP
+With \-\-live or on a detected Live system, consent is per operation.
+The portable launcher adds \-\-live automatically.
+Use ./jiyi-live/start.sh \-\-cli \-\-agree self-test to run its offline check.
+.SH EXAMPLES
+.nf
+jiyi-recover accept-license
+jiyi-recover \-\-agree self-test
+jiyi-recover \-\-live \-\-agree scan disk.img \-\-mode deep
+jiyi-recover \-\-agree devices
+jiyi-recover formats
+jiyi-recover \-\-agree partitions disk.img \-\-range 0:8GiB
+jiyi-recover \-\-agree scan disk.img \-\-volume 1048576 \-s volume.jiyi
+jiyi-recover \-\-agree scan disk.img \-\-types docx,pdf \e
+    \-\-range 1MiB:8GiB \-\-align 512 \-s selected.jiyi
+jiyi-recover \-\-agree gap-map /media/backup/RUN/rescue.map.json
+jiyi-recover \-\-agree image disk.img \-\-rescue \-o /media/backup
+jiyi-recover \-\-agree image disk.img \e
+    \-\-resume-map /media/backup/RUN/rescue.map.json \-o /media/new
+jiyi-recover \-\-agree scan disk.img \-s results.jiyi \-\-mode quick
+jiyi-recover \-\-agree scan disk.img \-s more.jiyi \e
+    \-\-resume results.jiyi \-\-mode deep
+jiyi-recover \-\-agree scan disk.img \-\-review-regions \e
+    \-\-resume more.jiyi \-s reviewed.jiyi
+jiyi-recover \-\-agree scan disk.img \-\-find-names \e
+    \-\-resume reviewed.jiyi \-s named.jiyi
+jiyi-recover \-\-agree list disk.img \-\-assess \-s more.jiyi \-\-type docx png
+jiyi-recover \-\-agree scan disk.img \-\-resume more.jiyi \e
+    \-\-fragments \-s joined.jiyi
+jiyi-recover \-\-agree preview disk.img \-s more.jiyi 1
+jiyi-recover \-\-agree list disk.img \-s more.jiyi \-\-type doc xls ppt
+jiyi-recover \-\-agree recover disk.img \-s more.jiyi \e
+    \-\-folder Documents \-\-type doc xls ppt \-o /media/backup
+jiyi-recover \-\-agree recover disk.img \-s more.jiyi \e
+    \-\-ids 1 \-o /media/backup
+jiyi-recover \-\-agree report disk.img \-s more.jiyi \-o /media/backup
+jiyi-recover \-\-agree verify /media/backup/RUN/manifest.json
+.fi
+.SH RESULTS
+The scan command and unfiltered list include all candidates, including
+files confirmed to be present and candidates whose status is unknown.
+The report command writes the complete candidate index to manifest.json,
+displays the first 1000 candidates in report.html and writes a separate
+offline tree in directory.html.
+Use recover with explicit IDs, a type or directory filter, or \-\-all.
+Replace 1 with an ID from list and RUN with the output directory name.
+.PP
+Desktop disk recovery and live scan previews hide confirmed present files
+by default. Unknown candidates remain visible. Users can include present
+files and retain their selections across filter changes. The desktop WPS
+history view lists all backup versions.
+.PP
+Desktop review progress counts bytes in the remaining regions, excluding
+gaps and previously processed segments. Name lookup shows a record count
+and a moving indicator when the total is unknown. Pausing or running with
+limited resources switches the indicator to static dots.
+.SH TARGETED SEARCH
+Use partitions to detect candidate volumes without writing the partition table.
+Pass the selected base byte offset to scan with \-\-volume for quick recovery.
+Use \-\-volume BASE:LENGTH (both in bytes) to identify the backup boot sector
+when a damaged NTFS volume ends before the end of its parent disk.
+The reader also checks backup GPT structures for 512 and 4096 byte sectors.
+Deep and free scans accept \-\-types with comma-separated extensions,
+\-\-range with a byte interval START:END (exclusive end, optional
+KiB/MiB/GiB/TiB), and \-\-align 0, 512 or 4096.
+The default searches every byte. Changing the selection restarts that mode
+and retains previously collected results.
+.SH LARGE SOURCES
+Deep and free-space scans use 64-bit offsets. Dense or damaged signatures
+may receive limited additional probing. The scan continues and the report
+lists affected regions. The count includes duplicate and damaged signatures.
+Use \-\-review-regions with \-\-resume and \-s to recheck recorded locations.
+The engine continues through pending segments from each saved checkpoint.
+Each candidate keeps the per-file resource limits. Review can be slow.
+An interruption preserves completed regions in the new session.
+If the work limit is reached, exit code 4 indicates pending work.
+Repeat \-\-review-regions with the newly saved session to continue at the
+next unprocessed offset. Resume the main scan with \-\-resume and the new
+session file to check the rest of the source.
+With \-\-resume the default mode is the saved mode.
+If the candidate index fills, save the current batch with \-s and continue
+with a fresh session name, for example
+.nf
+jiyi-recover \-\-agree scan disk.img \-\-resume first.jiyi \e
+    \-\-next-batch \-s second.jiyi
+.fi
+.SH MEMORY PRESSURE
+On Linux the scanner uses available memory and cgroup limits when reported.
+It defers startup below 128 MiB. During scanning it checks about four times
+per second, pauses below 128 MiB and resumes at 192 MiB.
+After 15 seconds of pressure or below 64 MiB the engine stops.
+Use \-s to save received results and the last checkpoint, then \-\-resume
+with a fresh output name after freeing memory.
+Quick scans rebuild directory metadata and merge existing results.
+All scans adjust the estimated result index budget between 16 MiB and 2 GiB.
+At 1 GiB of available memory or more, the budget is one quarter of the
+available memory, capped at 2 GiB. If memory readings are unavailable,
+the budget defaults to 256 MiB. Each batch holds at most 4,000,000 candidates.
+Use \-\-next-batch for deep and free-space scans when the index fills.
+.SH DIRECTORY LOOKUP
+Quick scans read ext2/3/4, NTFS, FAT12, FAT16, FAT32, exFAT, HFS+, HFSX,
+unencrypted APFS, XFS, F2FS and supported Btrfs directories.
+Historical extents can be reused by later writes.
+Deep scans automatically check for matching metadata.
+Use \-\-find-names with \-\-resume to recheck an existing session, including
+a search for orphaned ext4 directory blocks in free space.
+Use a new file with \-s to retain the updated names and selections.
+For ext4 the engine also checks committed JBD2 history, including circular
+transactions, revocations, and v2/v3 checksums. Grade C results from cleared
+inodes need manual review.
+Multiple names can survive a move or rename. Review alternatives in the GUI.
+.SH FRAGMENT SEARCH
+Use \-\-fragments with \-\-resume and a fresh \-s output file after a
+whole-source deep scan. The engine searches forward runs aligned to 4096
+bytes. PNG and small ZIP searches use an 8 MiB window.
+Central-directory guided ZIP and Office searches use up to 96 MiB and
+16 runs. Selected H.264 and H.265 MP4, MOV and M4V clips use up to
+128 MiB, 16 MiB displacement and 16 runs.
+Verify playback of recovered videos. Save the session on interruption to
+resume this search independently of the main scan.
+.SH VIRTUAL DISKS AND ARRAYS
+Use the native desktop image picker or RAID setup page. Both the desktop
+and the CLI support raw images, standalone VHD, VHDX, VDI and selected
+VMDK layouts. For arrays supply members in order, using a dash for each
+missing member. Check the stripe size, member offset and parity layout.
+Use \-\-allow-device to permit read-only block device access in the CLI.
+.nf
+jiyi-recover \-\-agree scan disk.vhd \-\-mode quick
+jiyi-recover \-\-agree scan a.img \-\-raid 5 \-\-member \- \-\-member c.img \e
+    \-\-stripe 65536 \-\-layout left-symmetric \-\-mode quick
+.fi
+.SH RESUMABLE IMAGING
+Use \-\-rescue with a stable source. A failed large read falls back to 4 KiB
+blocks with one retry. Keep rescue.img.partial and rescue.map.json together.
+Use \-\-resume-map with the same source and enough space for a new image.
+The previous copy is checked before reuse. Missing areas are retried.
+Only a complete image with a verified SHA-256 is published as rescue.img.
+.SH OFFICE REPAIR MATERIALS
+For legacy DOC, XLS, PPT and compatible WPS compound documents, the recover
+flag \-\-streams attempts to save readable internal streams as .bin files
+under salvage/ for specialist repair. Open the recovered documents in files/
+first. Extra streams require additional storage and can be incomplete.
+.SH SAFETY
+Use \-\-allow-device only after checking the source mounts.
+Prefer another physical disk for all outputs.
+Use \-\-allow-same-disk to accept possible permanent data loss for this
+operation if the devices overlap or their mapping is unknown.
+An image cannot be written into itself.
+Omitting \-s during a scan prints results without saving a session.
+Only .jiyi v1 sessions with a matching schema, record count and SHA-256
+trailer can be loaded. Manifests and rescue maps have separate v1 schemas.
+System swap may still write to disk.
+Run the graphical application as an ordinary user.
+.SH FILES
+.TP
+.I $XDG_CONFIG_HOME/jiyi-recovery/consent.json
+Explicitly saved consent for the installed CLI and desktop.
+The default directory is ~/.config/jiyi-recovery/.
+.TP
+.I $XDG_CONFIG_HOME/jiyi-recovery/updates.json
+Installed desktop update settings, written only on explicit save.
+The default is a manual GitHub Releases check. Automatic checks request only release metadata.
+.PP
+Both Linux desktop modes need writable tmpfs or ramfs for temporary
+files and XDG directories. The desktop disables Mesa and NVIDIA shader disk
+caches and clears its workspace on normal exit.
+The desktop starts in light mode. Theme changes and dismissing the guide
+are local to the current run. Live mode suspends updates.
+.SH EXIT STATUS
+0 success, 1 operation failed, 3 export errors, 4 incomplete scan
+(resource limit), 5 rescue imaging interrupted, 6 failed self-test,
+130 scan interrupted.

@@ -1,0 +1,35 @@
+[package]
+name = "jiyi-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Native desktop interface for Jiyi Recovery (egui/eframe)"
+
+[[bin]]
+name = "jiyi-recovery"
+path = "src/main.rs"
+
+[dependencies]
+jiyi-app = { path = "../jiyi-app" }
+jiyi-core = { path = "../jiyi-core" }
+eframe = { version = "0.31.1", default-features = false, features = ["glow", "x11", "wayland"] }
+egui = "0.31.1"
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+libc = "0.2"
+zeroize = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
+
+[dev-dependencies]
+jiyi-app = { path = "../jiyi-app", features = ["testing"] }
+aes = "0.8.4"
+xts-mode = "0.5"
+pbkdf2 = "0.12"
+sha2 = "0.10"
+egui_kittest = { version = "0.31.1", features = ["wgpu"] }
+# egui_kittest 始终启用 egui/accesskit，这里让测试构建的 egui-winit 与之匹配
+eframe = { version = "0.31.1", default-features = false, features = ["accesskit"] }

@@ -1,0 +1,17 @@
+#!/bin/sh
+set -e
+# 卸载或清除后刷新桌面菜单与图标缓存，并清理可能残留的空目录。
+# 不删除用户主目录中的配置、恢复结果、日志导出或会话文件。
+case "${1:-}" in
+    remove|purge)
+        if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database -q /usr/share/applications || true
+        fi
+        if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d /usr/share/icons/hicolor ]; then
+            gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+        fi
+        rmdir /usr/lib/jiyi-recovery/legal 2>/dev/null || true
+        rmdir /usr/lib/jiyi-recovery 2>/dev/null || true
+        ;;
+esac
+exit 0

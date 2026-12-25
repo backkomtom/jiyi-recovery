@@ -1,0 +1,208 @@
+use super::*;
+#[derive(Debug, Clone)]
+pub struct Backup {
+    root: PathBuf,
+    path: String,
+    identity: (u64, u64, u64, i64, i64),
+}
+impl Backup {
+    pub(crate) fn path_bytes(&self) -> usize {
+        self.root.as_os_str().len() + self.path.len()
+    }
+    pub fn open(&self) -> Result<File> {
+        let f = under(&self.root, &self.path)?;
+        self.validate(&f)?;
+        Ok(f)
+    }
+    pub fn validate(&self, f: &File) -> Result<()> {
+        if stamp(&f.metadata()?) != self.identity {
+            return Err("WPS 备份已改变，请重新查找".into());
+        }
+        Ok(())
+    }
+}
+use formats::backup_name as format;
+pub fn normalize(h: &mut Hit, file: &dyn discover::Reader) -> Result<()> {
+    let &(offset, len) = h.ranges.first().ok_or("缺少备份数据区间")?;
+    let mut data = vec![0; 8192.min(len) as usize];
+    file.read_exact_at(&mut data, offset)?;
+    let detected = if data.starts_with(b"PK\x03\x04") {
+        [
+            ("word/", "docx"),
+            ("xl/", "xlsx"),
+            ("ppt/", "pptx"),
+            ("OFD.xml", "ofd"),
+            ("uof.xml", "uof"),
+        ]
+        .into_iter()
+        .find(|(s, _)| memchr::memmem::find(&data, s.as_bytes()).is_some())
+        .map_or("", |p| p.1)
+    } else if data.starts_with(b"%PDF-") {
+        "pdf"
+    } else if data.starts_with(&[208, 207, 17, 224, 161, 177, 26, 225]) {
+        "ole"
+    } else {
+        ""
+    };
+    let path = Path::new(&h.name);
+    if let Some(s) = format(
+        &path.file_name().unwrap_or_default().to_string_lossy(),
+        detected,
+    ) {
+        let name = path.with_file_name(s).to_string_lossy().into_owned();
+        const REASON: &str = " · 根据备份名称和容器推断格式";
+        if name != h.name && h.why.len() + REASON.len() <= 8192 {
+            let mut alternates = vec![h.name.clone()];
+            alternates.extend(h.alternates.iter().take(15).cloned());
+            if !Hit::names_fit(&name, &alternates) {
+                return Ok(());
+            }
+            h.name = name;
+            h.alternates = alternates;
+            h.ext = extension(&h.name);
+            h.why += REASON;
+        }
+    }
+    Ok(())
+}
+// A backup may have a timestamp before the extension. Use this normalized
+// label only for grouping, never to locate a file or replace the original.
+pub fn group_name(h: &Hit) -> String {
+    let name = h.name.rsplit('/').next().unwrap_or(&h.name);
+    let stem = name.rsplit_once('.').map_or(name, |p| p.0);
+    let mut key = stem.to_lowercase();
+    if let Some((start, _)) = stem.match_indices("20").find(|&(i, _)| {
+        if i == 0 || stem.as_bytes()[i - 1].is_ascii_digit() {
+            return false;
+        }
+        let suffix = &stem[i..];
+        let digits = suffix.chars().filter(char::is_ascii_digit).count();
+        matches!(digits, 12 | 14)
+            && suffix
+                .chars()
+                .all(|c| c.is_ascii_digit() || "T _-.:(（）)[]".contains(c))
+    }) {
+        let plain = stem[..start].trim_matches(|c| " ~_-.()（）[]".contains(c));
+        if !plain.is_empty() {
+            key = plain.to_lowercase()
+        }
+    }
+    format!("{key}.{}", h.ext)
+}
+pub fn inventory(root: &Path) -> Result<Session> {
+    let root = root.canonicalize()?;
+    let nested = root.join(WPS);
+    let root = if nested.is_dir() {
+        if nested.canonicalize()? != nested {
+            return Err("备份路径含链接，请选择实际备份文件夹".into());
+        }
+        nested
+    } else if root == Path::new("/")
+        || root == Path::new("/home")
+        || root.parent() == Some(Path::new("/home"))
+        || root.join(".local").is_dir()
+    {
+        return Err("该用户目录下没有找到 WPS 备份，请选择实际备份文件夹".into());
+    } else {
+        root
+    };
+    let src = Source::folder(&root)?;
+    let mut cmd = engine::command("wps-folders")?;
+    engine::pass(&mut cmd, src.file.plain().ok_or("需要备份目录")?);
+    let mut p = engine::Process::spawn(cmd.stdout(Stdio::piped()))?;
+    let mut sess = Session::new(src);
+    sess.mode = "wps".into();
+    let mut lines = p.output();
+    let mut line = String::new();
+    while read_record(&mut lines, &mut line)? {
+        running()?;
+        let v: Value = serde_json::from_str(&line)?;
+        let Some(relative) = v["path"].as_str() else {
+            if v["limited"] == true || number(&v, "skipped") > 0 {
+                sess.notice = format!(
+                    "跳过 {} 项，可能包含权限受限或层级过深的目录。",
+                    number(&v, "skipped")
+                )
+            }
+            continue;
+        };
+        let path = Path::new(relative);
+        let Some(name) = format(
+            &path.file_name().unwrap_or_default().to_string_lossy(),
+            field(&v, "detected"),
+        ) else {
+            continue;
+        };
+        let backup = Backup {
+            root: sess.src.path.clone(),
+            path: relative.into(),
+            identity: serde_json::from_value(v["identity"].clone())?,
+        };
+        let size = backup.identity.2;
+        let display = clean(&path.with_file_name(name).to_string_lossy());
+        let h = Hit {
+            id: 0,
+            ext: extension(&display),
+            name: display,
+            size,
+            grade: "A".into(),
+            why: format!("WPS 历史备份 · {}", clean(relative)),
+            time: (backup.identity.3 / 1_000_000_000).clamp(0, u32::MAX as i64) as u32,
+            mode: "wps".into(),
+            ranges: vec![(0, size)],
+            current: 1,
+            path_state: "full".into(),
+            backup: Some(backup),
+            ..Hit::default()
+        };
+        sess.index.add_wps(h)?;
+    }
+    p.finish()?;
+    sess.index.rows.sort_by_key(|h| std::cmp::Reverse(h.time));
+    for (i, h) in sess.index.rows.iter_mut().enumerate() {
+        h.id = i + 1
+    }
+    Ok(sess)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_accounting_and_inferred_names_preserve_index_limits() {
+        let mut h = Hit {
+            name: format!("{}/a", "a".repeat(4094)),
+            ranges: vec![(0, 5)],
+            current: 1,
+            ..Hit::default()
+        };
+        let root = private_dir(&env::temp_dir(), "jiyi-backup-normalize").unwrap();
+        let p = root.join("copy");
+        fs::write(&p, b"%PDF-").unwrap();
+        let file = File::open(&p).unwrap();
+        let old = h.name.clone();
+        normalize(&mut h, &file).unwrap();
+        assert_eq!(h.name, old);
+        h.name = "backup".into();
+        h.why = "a".repeat(8192);
+        normalize(&mut h, &file).unwrap();
+        assert_eq!(h.name, "backup");
+        h.why.clear();
+        normalize(&mut h, &file).unwrap();
+        assert_eq!(h.ext, "pdf");
+        h.backup = Some(Backup {
+            root: root.clone(),
+            path: "copy".into(),
+            identity: stamp(&file.metadata().unwrap()),
+        });
+        let mut idx = Index::default();
+        let cost = h.cost();
+        idx.add_wps(h).unwrap();
+        assert_eq!(
+            (idx.used, idx.present_count, idx.item(1).unwrap().id),
+            (cost, 1, 1)
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+}

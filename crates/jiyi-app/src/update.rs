@@ -1,0 +1,572 @@
+//! Updates are explicitly opted in. Verify against the installed public key
+//! before inspecting package metadata, then pass that same private copy to APT.
+use super::*;
+#[path = "../../../packaging/deb.rs"]
+mod deb;
+use deb::{deb_filename, deb_version, Architecture};
+
+pub const PROJECT: &str = env!("CARGO_PKG_REPOSITORY");
+pub const RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
+pub const ISSUES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues");
+const API: &str = "https://api.github.com/repos/backkomtom/jiyi-recovery/releases";
+const PACKAGE_LIMIT: u64 = 32 * MIB;
+const ALLOW_PRERELEASE: bool = !env!("CARGO_PKG_VERSION_PRE").is_empty();
+
+fn host_package(arch: &str, little_endian: bool, dpkg_name: &str) -> Option<Architecture> {
+    let machine = match (arch, little_endian) {
+        ("x86_64" | "aarch64" | "loongarch64", true) => arch,
+        ("mips64", true) => "mips64el",
+        ("mips64", false) => "mips64",
+        _ => return None,
+    };
+    Architecture::parse(dpkg_name).filter(|a| a.machine == machine && a.name == dpkg_name)
+}
+
+fn native_package() -> Result<Architecture> {
+    let output = Command::new("/usr/bin/dpkg")
+        .arg("--print-architecture")
+        .output()?;
+    if !output.status.success() {
+        return Err("无法读取本机软件包架构".into());
+    }
+    host_package(
+        env::consts::ARCH,
+        cfg!(target_endian = "little"),
+        std::str::from_utf8(&output.stdout)?.trim(),
+    )
+    .ok_or_else(|| "本机软件包架构与当前程序不匹配".into())
+}
+
+/// Only an explicit opt-in to this fixed channel may trigger a startup request.
+fn opt_in() -> Value {
+    json!({"schema": 1, "automatic": true})
+}
+
+pub fn automatic() -> bool {
+    settings("updates.json") == opt_in()
+}
+
+pub fn store(automatic: bool) -> Result<()> {
+    let dir = config()?;
+    if !automatic {
+        return remove_setting(&dir, "updates.json");
+    }
+    fs::create_dir_all(&dir)?;
+    replace_json(&dir.join("updates.json"), &opt_in())
+}
+
+/// Accept the same spelling as the release tags and package builder. A package
+/// from another tag must never become a candidate by its filename alone.
+fn package_version(tag: &str, allow_prerelease: bool) -> Option<String> {
+    let version = tag.strip_prefix('v')?;
+    let decimal = |v: &str| v.parse::<u64>().is_ok_and(|n| n.to_string() == v);
+    let (base, suffix) = match version.split_once("-Beta-") {
+        Some((base, n)) if allow_prerelease && n != "0" && decimal(n) => {
+            (base, format!("~beta{n}"))
+        }
+        Some(_) => return None,
+        None => (version, String::new()),
+    };
+    if base.split('.').count() != 3 || !base.split('.').all(decimal) {
+        return None;
+    }
+    Some(format!("{base}{suffix}-1"))
+}
+
+fn compare_versions(candidate: &str, operator: &str, reference: &str) -> Result<bool> {
+    let status = Command::new("/usr/bin/dpkg")
+        .args(["--compare-versions", candidate, operator, reference])
+        .status()?;
+    match status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err("无法比较安装包版本，请检查发布附件及 dpkg".into()),
+    }
+}
+fn capture(cmd: &mut Command, max: u64) -> Result<Vec<u8>> {
+    let mut p = engine::Process::spawn(cmd.stdout(Stdio::piped()).stderr(Stdio::null()))?;
+    let mut data = vec![];
+    p.output().take(max + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > max {
+        return Err("更新文件超过大小上限".into());
+    }
+    p.finish()?;
+    Ok(data)
+}
+fn fetch(asset: Option<u64>, limit: u64) -> Result<Vec<u8>> {
+    let suffix = match asset {
+        Some(id) => format!("/assets/{id}"),
+        // GitHub's /latest endpoint skips releases marked as prereleases.
+        None if ALLOW_PRERELEASE => "?per_page=10".to_owned(),
+        None => "/latest".to_owned(),
+    };
+    let url = format!("{API}{suffix}");
+    let mime = if asset.is_some() {
+        "Accept: application/octet-stream"
+    } else {
+        "Accept: application/vnd.github+json"
+    };
+    capture(
+        Command::new("/usr/bin/curl").args([
+            "-q",
+            "-fsSL",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--max-redirs",
+            "4",
+            "--connect-timeout",
+            "6",
+            "--max-time",
+            if asset.is_some() { "120" } else { "12" },
+            "-H",
+            mime,
+            "-A",
+            concat!("jiyi-recovery/", env!("CARGO_PKG_VERSION")),
+            &url,
+        ]),
+        limit,
+    )
+    .map_err(|_| match asset {
+        None => "无法读取 GitHub Releases。请检查网络连接、仓库是否可访问，或稍后重试。".into(),
+        Some(_) => "下载未完成，请检查网络或重新检查更新。".into(),
+    })
+}
+fn bytes(path: &Path, max: u64) -> Result<Vec<u8>> {
+    let mut v = vec![];
+    regular(path)?.take(max + 1).read_to_end(&mut v)?;
+    if v.is_empty() || v.len() as u64 > max {
+        return Err("更新文件大小无效".into());
+    }
+    Ok(v)
+}
+pub struct Stage {
+    folder: PathBuf,
+    deb: PathBuf,
+    pub version: String,
+}
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.folder);
+    }
+}
+fn verify_package(meta: &str, name: &str, arch: &str, expected: &str) -> Result<()> {
+    let fields: HashMap<_, _> = meta.lines().filter_map(|s| s.split_once(": ")).collect();
+    let target = fields.get("Architecture").copied().unwrap_or_default();
+    let supported = target == arch
+        || target == "all"
+            && fields
+                .get("X-Jiyi-Architectures")
+                .is_some_and(|v| v.split_whitespace().any(|a| a == arch));
+    if fields.get("Package") != Some(&"jiyi-recovery")
+        || fields.get("X-Jiyi-Channel") != Some(&"1")
+        || !supported
+        || fields.get("Version") != Some(&expected)
+        || name != deb_filename(expected, target)
+    {
+        return Err("安装包与当前发布通道、版本或本机架构不匹配。".into());
+    }
+    Ok(())
+}
+
+impl Stage {
+    fn new(
+        name: &str,
+        display_version: &str,
+        data: Vec<u8>,
+        sums: Vec<u8>,
+        sig: Vec<u8>,
+    ) -> Result<Self> {
+        if !name.starts_with("jiyi-recovery_")
+            || !name.ends_with(".deb")
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            return Err("安装包名称无效".into());
+        }
+        let folder = update_dir()?;
+        let stage = Self {
+            deb: folder.join(name),
+            folder,
+            version: display_version.to_owned(),
+        };
+        let list = stage.folder.join("SHA256SUMS");
+        let signature = stage.folder.join("SHA256SUMS.sig");
+        fs::write(&list, &sums)?;
+        fs::write(&signature, sig)?;
+        let key = Path::new("/usr/lib/jiyi-recovery/release-public.pem");
+        let valid = Command::new("/usr/bin/openssl")
+            .args(["dgst", "-sha256", "-verify"])
+            .arg(key)
+            .arg("-signature")
+            .arg(signature)
+            .arg(list)
+            .output()?;
+        if !valid.status.success() {
+            return Err("发布签名无效，已停止更新".into());
+        }
+        let mut records = HashMap::new();
+        for line in std::str::from_utf8(&sums)?.lines() {
+            let (d, n) = line.split_once("  ").ok_or("更新清单格式错误")?;
+            if !valid_hash(d) || records.insert(n, d).is_some() {
+                return Err("清单中存在无效或重复条目".into());
+            }
+        }
+        let sha = hex(&data);
+        if records.get(name).copied() != Some(sha.as_str()) {
+            return Err("安装包与签名清单不匹配".into());
+        }
+        fs::write(&stage.deb, data)?;
+        if hex(bytes(&stage.deb, PACKAGE_LIMIT)?) != sha {
+            return Err("暂存副本验证失败".into());
+        }
+        let meta = String::from_utf8(capture(
+            Command::new("/usr/bin/dpkg-deb")
+                .arg("--field")
+                .arg(&stage.deb)
+                .args([
+                    "Package",
+                    "Version",
+                    "Architecture",
+                    "X-Jiyi-Channel",
+                    "X-Jiyi-Architectures",
+                ]),
+            65536,
+        )?)?;
+        // The tag determines the exact control Version. Never derive it by
+        // replacing dots in the release-safe filename or signed manifest.
+        let expected = package_version(&format!("v{display_version}"), ALLOW_PRERELEASE)
+            .ok_or("发布版本无效")?;
+        verify_package(&meta, name, native_package()?.name, &expected)?;
+        if !compare_versions(&expected, "gt", &deb_version())? {
+            return Err("安装包版本须高于当前版本。".into());
+        }
+        Ok(stage)
+    }
+    /// Installation only accepts a stage created by Release::download. Rebuild a
+    /// fresh verified copy before handing the package to the system installer.
+    fn reverify(&self) -> Result<Self> {
+        Self::new(
+            self.deb
+                .file_name()
+                .and_then(|v| v.to_str())
+                .ok_or("安装包名称无效")?,
+            &self.version,
+            bytes(&self.deb, PACKAGE_LIMIT)?,
+            bytes(&self.folder.join("SHA256SUMS"), MIB)?,
+            bytes(&self.folder.join("SHA256SUMS.sig"), 8192)?,
+        )
+    }
+    pub fn install(self) -> Result<()> {
+        let fresh = self
+            .reverify()
+            .map_err(|_| "更新副本复核失败，请重新检查更新。")?;
+        drop(self);
+        let status = Command::new("/usr/bin/pkexec")
+            .args([
+                "--disable-internal-agent",
+                "/usr/bin/apt-get",
+                "install",
+                "--no-remove",
+                "-y",
+            ])
+            .arg(&fresh.deb)
+            .status()
+            .map_err(|_| "无法启动系统安装授权，请检查 pkexec 及其执行权限。")?;
+        match status.code() {
+            Some(0) => (),
+            Some(126) => return Err("已取消安装授权。".into()),
+            Some(127) => return Err("系统未授予安装权限，请检查桌面认证代理。".into()),
+            _ => return Err("系统安装未完成，请检查软件源、依赖和剩余空间。".into()),
+        }
+        Ok(())
+    }
+}
+
+struct Asset {
+    id: u64,
+    size: u64,
+}
+
+impl Asset {
+    fn lookup(assets: &[Value], name: &str, cap: u64) -> Result<Self> {
+        let mut matches = assets.iter().filter(|row| row["name"] == name);
+        let row = matches
+            .next()
+            .ok_or("发布中缺少签名清单或安装包，请稍后重试。")?;
+        let id = number(row, "id");
+        let size = number(row, "size");
+        if matches.next().is_some() || id == 0 || size == 0 || size > cap {
+            return Err("发布附件重复、无效或超出大小限制。".into());
+        }
+        Ok(Self { id, size })
+    }
+
+    fn fetch(&self) -> Result<Vec<u8>> {
+        let data = fetch(Some(self.id), self.size)?;
+        if data.len() as u64 != self.size {
+            return Err("下载的附件长度与发布记录不符，请重新检查更新。".into());
+        }
+        Ok(data)
+    }
+}
+
+pub struct Release {
+    pub version: String,
+    name: String,
+    package: Asset,
+    sums: Asset,
+    signature: Asset,
+}
+
+impl Release {
+    pub fn size(&self) -> u64 {
+        self.package.size
+    }
+
+    pub fn download(&self) -> Result<Stage> {
+        let sums = self.sums.fetch()?;
+        let signature = self.signature.fetch()?;
+        let package = self.package.fetch()?;
+        Stage::new(&self.name, &self.version, package, sums, signature)
+            .map_err(|_| "更新核验未通过，请检查发布签名、文件完整性及系统环境。".into())
+    }
+}
+
+/// The check requests only metadata. Downloading the matched assets requires
+/// a separate action, even when automatic startup checks are enabled.
+pub fn online() -> Result<Option<Release>> {
+    let arch = native_package()
+        .map_err(|_| "无法识别本机软件包架构，请检查 dpkg。")?
+        .name;
+    let v: Value = serde_json::from_slice(&fetch(None, 4 * MIB)?)
+        .map_err(|_| "无法解析 GitHub 发布记录，请稍后重试。")?;
+    best_release(
+        release_records(&v, ALLOW_PRERELEASE)?,
+        arch,
+        &deb_version(),
+        ALLOW_PRERELEASE,
+        compare_versions,
+    )
+}
+
+fn release_records(response: &Value, allow_prerelease: bool) -> Result<&[Value]> {
+    let invalid = "GitHub 返回的发布记录无效，请稍后重试。";
+    let records = if allow_prerelease {
+        response.as_array().ok_or(invalid)?.as_slice()
+    } else {
+        std::slice::from_ref(response)
+    };
+    if records.is_empty() {
+        return Err("仓库尚未发布可用版本，请稍后重试。".into());
+    }
+    if records.iter().any(|r| {
+        field(r, "tag_name").is_empty()
+            || !r["assets"].is_array()
+            || !r["draft"].is_boolean()
+            || !r["prerelease"].is_boolean()
+    }) {
+        return Err(invalid.into());
+    }
+    Ok(records)
+}
+
+fn best_release(
+    releases: &[Value],
+    arch: &str,
+    installed: &str,
+    allow_prerelease: bool,
+    compare: impl Fn(&str, &str, &str) -> Result<bool>,
+) -> Result<Option<Release>> {
+    let mut best = None;
+    let mut version = installed.to_owned();
+    let mut generic = false;
+    for release in releases {
+        if release["draft"] == true || !allow_prerelease && release["prerelease"] == true {
+            continue;
+        }
+        let tag = field(release, "tag_name");
+        let Some(candidate) = package_version(tag, allow_prerelease) else {
+            continue;
+        };
+        let Some(assets) = release["assets"].as_array() else {
+            continue;
+        };
+        let native_name = deb_filename(&candidate, arch);
+        let generic_name = deb_filename(&candidate, "all");
+        let native = assets.iter().any(|asset| asset["name"] == native_name);
+        let name = if native {
+            native_name
+        } else if assets.iter().any(|asset| asset["name"] == generic_name) {
+            generic_name
+        } else {
+            continue;
+        };
+        // Prefer the native build only over an already-selected generic build of
+        // the same version; never upgrade to the installed version itself.
+        let operator = if generic && native { "ge" } else { "gt" };
+        if compare(&candidate, operator, &version)? {
+            version = candidate;
+            best = Some((assets.as_slice(), name, tag));
+            generic = !native;
+        }
+    }
+    let Some((assets, name, tag)) = best else {
+        return Ok(None);
+    };
+    Ok(Some(Release {
+        version: tag.trim_start_matches('v').to_owned(),
+        package: Asset::lookup(assets, &name, PACKAGE_LIMIT)?,
+        sums: Asset::lookup(assets, "SHA256SUMS", MIB)?,
+        signature: Asset::lookup(assets, "SHA256SUMS.sig", 8192)?,
+        name,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release(tag: &str, package: &str) -> Value {
+        json!({"tag_name":tag,"assets":[
+            {"id":1,"size":64,"name":package},
+            {"id":2,"size":128,"name":"SHA256SUMS"},
+            {"id":3,"size":256,"name":"SHA256SUMS.sig"}
+        ]})
+    }
+
+    #[test]
+    fn update_chooses_highest_compatible_version_and_native_tiebreaker() -> Result<()> {
+        let mut releases = [
+            release("v1.2.0", "jiyi-recovery_1.2.0-1_amd64.deb"),
+            release("v1.10.0", "jiyi-recovery_1.10.0-1_all.deb"),
+            release("v1.10.0", "jiyi-recovery_1.10.0-1_amd64.deb"),
+            release("v2.0.0-Beta-2", "jiyi-recovery_2.0.0.beta2-1_amd64.deb"),
+            release("v3.0.0", "jiyi-recovery_3.0.0-1_amd64.deb"),
+            release("v9.0.0", "jiyi-recovery_9.0.0-1_arm64.deb"),
+            release("v9.0.0", "jiyi-recovery_9.0.0-1_amd64.deb"),
+        ];
+        releases[4]["prerelease"] = json!(true);
+        releases[6]["draft"] = json!(true);
+        // 即使构建主机没有 dpkg，也按 Debian 的已知版本顺序验证选择逻辑。
+        let ranks = ["1.2.0-1", "1.10.0-1", "2.0.0~beta2-1", "3.0.0-1"];
+        let cmp = |a: &str, op: &str, b: &str| {
+            let rank = |v: &str| ranks.iter().position(|&item| item == v).unwrap();
+            Ok(match op {
+                "gt" => rank(a) > rank(b),
+                "ge" => rank(a) >= rank(b),
+                _ => unreachable!(),
+            })
+        };
+        let chosen = best_release(&releases, "amd64", ranks[0], false, cmp)?.unwrap();
+        assert_eq!(chosen.name, "jiyi-recovery_1.10.0-1_amd64.deb");
+        assert!(best_release(&releases, "amd64", ranks[1], false, cmp)?.is_none());
+        // A release containing both native and `_all` assets of the installed
+        // version must not be offered as an update.
+        assert!(best_release(&releases[..3], "amd64", ranks[1], false, cmp)?.is_none());
+        let beta = best_release(&releases[..4], "amd64", ranks[0], true, cmp)?.unwrap();
+        assert_eq!(beta.name, "jiyi-recovery_2.0.0.beta2-1_amd64.deb");
+        assert_eq!(beta.version, "2.0.0-Beta-2");
+        assert_eq!(beta.size(), 64);
+        let generic = best_release(&releases[..2], "amd64", ranks[0], false, cmp)?.unwrap();
+        assert_eq!(generic.name, "jiyi-recovery_1.10.0-1_all.deb");
+        Ok(())
+    }
+
+    #[test]
+    fn release_tag_and_assets_must_agree() -> Result<()> {
+        let name = "jiyi-recovery_2.3.4.beta4-1_amd64.deb";
+        for tag in [
+            "v2.3.4-beta.4",
+            "v2.3.4-Beta-1",
+            "v2.3.4-Beta-04",
+            "v2.3.4",
+            "",
+        ] {
+            let result = best_release(
+                &[release(tag, name)],
+                "amd64",
+                "0.1.0~beta1-1",
+                true,
+                |_, _, _| panic!("invalid release reached comparator"),
+            )?;
+            assert!(result.is_none());
+        }
+        let mut record = release("v0.2.0", "jiyi-recovery_0.2.0-1_amd64.deb");
+        let valid = |item: &Value| {
+            best_release(
+                std::slice::from_ref(item),
+                "amd64",
+                "0.1.0-1",
+                true,
+                |_, _, _| Ok(true),
+            )
+        };
+        let unnormalized = release("v2.3.4-Beta-4", &name.replace(".beta", "~beta"));
+        assert!(valid(&unnormalized)?.is_none());
+        record["assets"][2]["id"] = json!(0);
+        assert!(valid(&record).is_err());
+        record["assets"].as_array_mut().unwrap().pop();
+        assert!(valid(&record).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn api_errors_and_empty_lists_do_not_count_as_success() {
+        for bad in [
+            json!(null),
+            json!({"message":"Not Found"}),
+            json!([]),
+            json!([{}]),
+        ] {
+            assert!(release_records(&bad, false).is_err());
+            assert!(release_records(&bad, true).is_err());
+        }
+        let valid = json!({"tag_name":"v1.0.0", "assets":[], "draft":false, "prerelease":false});
+        assert!(release_records(&valid, false).is_ok());
+        assert!(release_records(&json!([valid]), true).is_ok());
+    }
+
+    #[test]
+    fn package_must_match_the_new_channel_and_release() {
+        let name = "jiyi-recovery_2.3.4.beta4-1_amd64.deb";
+        let metadata = "Package: jiyi-recovery\nVersion: 2.3.4~beta4-1\nArchitecture: amd64\n";
+        let current = format!("{metadata}X-Jiyi-Channel: 1\n");
+        let check = |meta: &str, asset: &str, arch: &str| {
+            verify_package(meta, asset, arch, "2.3.4~beta4-1")
+        };
+        assert!(check(metadata, name, "amd64").is_err());
+        assert!(check(&current.replace("Channel: 1", "Channel: 2"), name, "amd64").is_err());
+        assert!(check(&current.replace("~beta", ".beta"), name, "amd64").is_err());
+        assert!(check(&current, name, "arm64").is_err());
+        assert!(check(&current, &name.replace("beta4", "beta5"), "amd64").is_err());
+        assert!(check(&current, &name.replace(".beta", "~beta"), "amd64").is_err());
+        assert!(check(&current, name, "amd64").is_ok());
+    }
+
+    #[test]
+    fn release_tag_matches_the_package_builder() {
+        let tag = format!("v{VERSION}");
+        assert_eq!(package_version(&tag, ALLOW_PRERELEASE), Some(deb_version()));
+    }
+
+    #[test]
+    fn update_selection_matches_the_host_and_package_manager() {
+        for (arch, little, name) in [
+            ("x86_64", true, "amd64"),
+            ("aarch64", true, "arm64"),
+            ("loongarch64", true, "loong64"),
+            ("loongarch64", true, "loongarch64"),
+            ("mips64", true, "mips64el"),
+            ("mips64", false, "mips64"),
+        ] {
+            assert_eq!(host_package(arch, little, name).unwrap().name, name);
+        }
+        assert!(host_package("loongarch64", true, "arm64").is_none());
+        assert!(host_package("mips64", true, "mips64").is_none());
+        assert!(host_package("mips64", false, "mips64el").is_none());
+        assert!(host_package("riscv64", true, "arm64").is_none());
+    }
+}

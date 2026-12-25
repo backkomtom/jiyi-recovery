@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Name=辑佚数据恢复
+Name[en]=Jiyi Data Recovery
+GenericName=数据恢复
+Comment=只读扫描磁盘和镜像，预览并另存文件
+Exec=/usr/bin/jiyi-recovery
+TryExec=/usr/bin/jiyi-recovery
+Icon=jiyi-recovery
+Terminal=false
+Categories=Utility;System;Filesystem;
+Keywords=文件恢复;数据恢复;误删;Jiyi;Recovery;
+StartupNotify=false
+Actions=Memory;
+
+[Desktop Action Memory]
+Name=以内存模式启动
+Name[en]=Start in memory mode
+Exec=/usr/bin/jiyi-recovery --live

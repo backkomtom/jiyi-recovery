@@ -1,0 +1,102 @@
+%!PS-Adobe-3.0
+%%Creator: Jiyi Data Recovery (Adobe Illustrator 7.0 compatible)
+%%Title: Jiyi - Application Icon
+%%BoundingBox: 0 0 512 512
+%%LanguageLevel: 2
+%%DocumentData: Clean7Bit
+%%Pages: 1
+%AI5_FileFormat 3
+%AI3_ColorUsage: Color
+%AI5_ArtSize: 512 512
+%AI5_RulerUnits: 0
+%AI5_NumLayers: 3
+%%EndComments
+%%BeginProlog
+%%BeginResource: procset JiyiVector 1.0 0
+/JiyiVector 27 dict def JiyiVector begin
+/Lb {10 {pop} repeat} bind def /Ln {pop} bind def /LB {} bind def
+/u {gsave} bind def /U {grestore} bind def
+/Xa {setrgbcolor} bind def /XA {setrgbcolor} bind def
+/w {setlinewidth} bind def /J {setlinecap} bind def /j {setlinejoin} bind def
+/m {moveto} bind def /L {lineto} bind def /C {curveto} bind def
+/f {closepath fill} bind def /s {closepath stroke} bind def /S {stroke} bind def
+end
+%%EndResource
+%%EndProlog
+%%BeginSetup
+JiyiVector begin
+%%EndSetup
+%%Page: 1 1
+%AI5_BeginLayer
+1 1 1 1 0 0 0 79 128 255 Lb
+(Cobalt) Ln
+u
+1 J
+1 j
+0.0823529 0.305882 0.878431 Xa
+176 512 m
+336 512 L
+404 512 440 504 472 472 C
+504 440 512 404 512 336 C
+512 176 L
+512 108 504 72 472 40 C
+440 8 404 0 336 0 C
+176 0 L
+108 0 72 8 40 40 C
+8 72 0 108 0 176 C
+0 336 L
+0 404 8 440 40 472 C
+72 504 108 512 176 512 C
+f
+U
+LB
+%AI5_EndLayer--
+%AI5_BeginLayer
+1 1 1 1 0 0 0 79 128 255 Lb
+(Joined JY) Ln
+u
+1 J
+1 j
+1 1 1 Xa
+68 404 m
+68 412 72 416 84 416 C
+152 416 216 388 256 352 C
+296 388 360 416 428 416 C
+440 416 444 412 444 404 C
+444 340 L
+380 340 328 320 296 284 C
+296 104 L
+296 92 288 88 276 96 C
+220 136 160 152 96 152 C
+80 152 68 160 68 176 C
+68 272 L
+96 272 124 268 144 260 C
+144 224 L
+172 220 192 212 216 200 C
+216 284 L
+184 320 132 340 68 340 C
+f
+U
+LB
+%AI5_EndLayer--
+%AI5_BeginLayer
+1 1 1 1 0 0 0 79 128 255 Lb
+(Recovered leaf) Ln
+u
+1 J
+1 j
+0.423529 0.956863 0.870588 Xa
+336 264 m
+360 288 396 300 444 300 C
+444 176 L
+444 160 436 152 420 152 C
+388 152 360 144 336 132 C
+f
+U
+LB
+%AI5_EndLayer--
+showpage
+%%PageTrailer
+%%Trailer
+end
+%%EOF

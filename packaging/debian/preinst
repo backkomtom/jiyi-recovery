@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+# Released builds can only upgrade packages on the same channel. A fresh
+# installation after removal is allowed even if user documents remain.
+if [ "$1" = upgrade ]; then
+    channel=$(dpkg-query -W -f='${X-Jiyi-Channel}' jiyi-recovery)
+    if [ "$channel" != 1 ]; then
+        echo '此安装包需要全新安装。请先卸载其他发布通道的辑佚数据恢复。' >&2
+        exit 1
+    fi
+fi

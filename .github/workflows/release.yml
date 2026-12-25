@@ -1,0 +1,177 @@
+name: Linux packages
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: '1.97.1'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
+
+jobs:
+  linux:
+    name: Linux · ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            glibc: '2.28'
+            native: true
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            glibc: '2.28'
+            native: true
+          - arch: loong64
+            runner: ubuntu-24.04
+            target: loongarch64-unknown-linux-gnu
+            glibc: '2.36'
+            native: false
+          - arch: mips64el
+            runner: ubuntu-24.04
+            target: mips64el-unknown-linux-gnuabi64
+            glibc: '2.28'
+            native: false
+          - arch: mips64
+            runner: ubuntu-24.04
+            target: mips64-unknown-linux-gnuabi64
+            glibc: '2.28'
+            native: false
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      ARCH: ${{ matrix.arch }}
+      TARGET: ${{ matrix.target }}
+      GLIBC: ${{ matrix.glibc }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Install Rust and target support
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          if [[ $TARGET == mips64* ]]; then
+            rustup component add rust-src
+          else
+            rustup target add "$TARGET"
+          fi
+
+      - name: Check published code and third-party license inventory
+        if: matrix.arch == 'amd64'
+        run: |
+          rustup component add clippy rustfmt
+          cargo fmt --all -- --check
+          cargo clippy --workspace --lib --bins --locked --no-deps -- -D warnings
+          cargo run --locked -p xtask -- notices
+          git diff --exit-code -- assets/legal/third-party-full.txt
+
+      - name: Run workspace tests and CPU-rendered UI checks
+        if: matrix.native
+        env:
+          JIYI_TEST_RENDERER: cpu
+        run: |
+          # UI integration tests launch this worker from target/debug.
+          cargo build --locked -p jiyi-cli
+          cargo test --workspace --locked -- --test-threads=1
+
+      - name: Install Zig 0.15.2 and cargo-zigbuild 0.25.1
+        working-directory: ${{ runner.temp }}
+        run: |
+          host=$(uname -m)
+          case "$host" in
+            x86_64)  digest=02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239 ;;
+            aarch64) digest=958ed7d1e00d0ea76590d27666efbf7a932281b3d7ba0c6b01b0ff26498f667f ;;
+            *) exit 1 ;;
+          esac
+          archive="zig-$host-linux-0.15.2.tar.xz"
+          curl -fsSL --retry 4 "https://ziglang.org/download/0.15.2/$archive" -o "$archive"
+          printf '%s  %s\n' "$digest" "$archive" | sha256sum --check
+          tar -xJf "$archive"
+          echo "$RUNNER_TEMP/${archive%.tar.xz}" >> "$GITHUB_PATH"
+          cargo install cargo-zigbuild --version 0.25.1 --locked
+
+      - name: Build Linux release binaries
+        run: |
+          options=()
+          export RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE=/src/jiyi"
+          if [[ $TARGET == mips64* ]]; then
+            # Neither MIPS N64 target has a prebuilt standard library.
+            export RUSTC_BOOTSTRAP=1
+            export RUSTFLAGS="$RUSTFLAGS -C target-cpu=mips64r2"
+            options+=(-Zbuild-std=std,panic_unwind)
+          fi
+          cargo zigbuild --locked --release "${options[@]}" --target "$TARGET.$GLIBC" \
+            -p jiyi-cli -p jiyi-ui -p jiyi-device
+
+      - name: Verify packages, ABI and checksums
+        run: |
+          cargo build --locked -p xtask
+          target/debug/xtask all --arch "$ARCH" --output-dir dist
+          deb=(dist/jiyi-recovery_*_"$ARCH".deb)
+          target/debug/xtask inspect "${deb[0]}"
+          test "$(dpkg-deb -f "${deb[0]}" Architecture)" = "$ARCH"
+          test "$(dpkg-deb -f "${deb[0]}" X-Jiyi-Channel)" = 1
+          dpkg-deb -f "${deb[0]}" Depends | grep -F "libc6 (>= $GLIBC)"
+          dpkg-deb -x "${deb[0]}" "$RUNNER_TEMP/package"
+          tar -xzf dist/jiyi-live_*_"$ARCH".tar.gz -C "$RUNNER_TEMP"
+          for program in jiyi-recover jiyi-recovery jiyi-device; do
+            cmp "$RUNNER_TEMP/package/usr/lib/jiyi-recovery/$program" \
+                "$RUNNER_TEMP/jiyi-live/engines/${TARGET%%-*}/$program"
+          done
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "jiyi-cli").version')
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          cd dist
+          sha256sum --check SHA256SUMS
+
+      - name: Smoke-test native portable launcher and recovery engine
+        if: matrix.native
+        run: |
+          start="$RUNNER_TEMP/jiyi-live/start.sh"
+          test "$("$start" --version)" = "$VERSION"
+          test "$("$start" --cli --version)" = "$VERSION"
+          "$start" --cli --agree self-test
+
+      - name: Smoke-test cross-built CLI and desktop executables with QEMU
+        if: ${{ !matrix.native }}
+        run: |
+          docker run --rm -i --env ARCH --env TARGET --env VERSION \
+            -v "$RUNNER_TEMP/package/usr/lib/jiyi-recovery:/app:ro" \
+            debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 sh -eu <<'SH'
+          apt-get -o Acquire::Retries=3 update -qq </dev/null
+          apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            qemu-user "libc6-$ARCH-cross" "libgcc-s1-$ARCH-cross" </dev/null
+          # The Debian tuple omits the vendor component of the Rust triple.
+          cpu=${TARGET%%-*}
+          sysroot=/usr/$cpu-${TARGET#*-unknown-}
+          for program in jiyi-recover jiyi-recovery; do
+            version=$("qemu-$cpu" -L "$sysroot" -E "LD_LIBRARY_PATH=$sysroot/lib:$sysroot/lib64" "/app/$program" --version)
+            printf '%s (%s) %s\n' "$program" "$cpu" "$version"
+            test "$version" = "$VERSION"
+          done
+          SH
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: jiyi-linux-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0

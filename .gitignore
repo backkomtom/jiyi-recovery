@@ -1,0 +1,7 @@
+/target/
+/dist/
+*.partial
+.DS_Store
+*.key
+*.pem
+!packaging/release-public.pem

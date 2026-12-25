@@ -1,0 +1,133 @@
+# 辑佚数据恢复测试指南
+
+本指南适用于 `0.1.0-Beta-1`。从仓库根目录执行 Cargo 命令。自动化测试使用合成镜像、临时目录和离屏界面，可在 Linux 或 macOS 上运行。目标机验收需要相应架构的 Linux 环境。工具链、运行库和交叉编译步骤见[构建与发布](docs/BUILDING.md)。
+
+## 运行工作区测试
+
+工作区要求 Rust 1.97，CI 使用 1.97.1。先构建调试版 CLI，再串行执行测试。
+
+```sh
+cargo build --locked -p jiyi-cli --target-dir target
+JIYI_TEST_RENDERER=cpu cargo test --workspace --locked -- --test-threads=1
+```
+
+部分界面测试直接查找 `target/debug/jiyi-recover`，找不到时会打印“跳过”并提前返回。即使设置了自定义 `CARGO_TARGET_DIR`，也应保留第一条命令的 `--target-dir target`。`--test-threads=1` 避免同一测试进程中的环境变量、扫描控制和进度计数相互影响。依赖已缓存时可在 Cargo 子命令后加入 `--offline`。
+
+### 按改动范围运行
+
+```sh
+cargo test --locked -p jiyi-core -- --test-threads=1
+cargo test --locked -p jiyi-app -- --test-threads=1
+cargo test --locked -p jiyi-cli --test desktop --test storage --test enhanced --test live -- --test-threads=1
+cargo test --locked -p jiyi-ui --lib motion::tests
+cargo test --locked -p jiyi-ui --lib pages::task::tests -- --test-threads=1
+cargo test --locked -p jiyi-ui --test interact --test encoded -- --test-threads=1
+cargo test --locked -p xtask -- --test-threads=1
+```
+
+测试范围包括会话导入预算、断点一致性、元数据工作量、实时分页、单实例凭据、退出确认和异常回滚测试。以下命令可单独核对输入边界、发布代码和依赖许可。许可生成会刷新源码树内的汇总文件。
+
+```sh
+cargo test --locked -p jiyi-core engine::input_boundaries -- --test-threads=1
+cargo check --locked --workspace --all-targets
+cargo clippy --locked --workspace --lib --bins --no-deps -- -D warnings
+cargo fmt --all -- --check
+cargo xtask notices
+git diff --exit-code -- assets/legal/third-party-full.txt
+```
+
+单实例测试需要允许绑定私有 Unix 数据报套接字。Linux 下同时验证同用户凭据和无效请求拒绝。协议测试覆盖正反向 Tab、键盘激活、鼠标、文本复制与正常接受。手动复核时，在安装版中分别检查格式标识错误或摘要不符时同意记录失效、CLI 保存后 `guided` 为真、清除设置后再次要求确认。Live 模式下主动导出日志，再确认退出后临时工作区已清理。
+
+| 测试入口 | 重点检查 |
+| --- | --- |
+| [jiyi-core](crates/jiyi-core/src) | 文件系统探测与目录解析、JBD2 序号回绕、NTFS 运行列表、XFS 和 F2FS 数据区段、Btrfs 历史树与压缩区段、解码上限、ZIP 片段处理、容错重试。另有 LVM2、加密卷合成样本、MD 和 RAID 6 四种布局的单盘及双盘缺失组合。 |
+| [jiyi-app](crates/jiyi-app/src) | 模拟系统设备目录，检查磁盘与分区层级、挂载信息缺失、交换区和上层设备占用。另测现存状态合并、核对原名时保留扫描断点、补扫区间计数、预览、场景预设、清单校验、报告统计及更新架构匹配。 |
+| [desktop.rs](crates/jiyi-cli/tests/desktop.rs) | 运行 CLI 和内嵌引擎，完成扫描、保存、预览、恢复和校验。检查来源变更、损坏尾部、v1 标识和换行兼容性、失败导入与防覆盖，还覆盖定向扫描、卷查找、WPS 备份、CFB 内部流及两种镜像模式。 |
+| [storage.rs](crates/jiyi-cli/tests/storage.rs) | FAT12/16、512/4096 字节扇区、备份 GPT 与 CRC 错误、VHD/VHDX/VDI/VMDK，以及 RAID 0/1/5/10 和线性卷的只读恢复。 |
+| [enhanced.rs](crates/jiyi-cli/tests/enhanced.rs) | LVM 逻辑卷、LUKS 正确和错误凭据、BitLocker 元数据、缺盘 MD、Btrfs 压缩文件、XFS、F2FS 以及编码候选的预览和导出。 |
+| [live.rs](crates/jiyi-cli/tests/live.rs) | 对照实时扫描和直接扫描的最终结果，检查搜索、分页、预览、暂停、继续和提前停止后的原名补找。 |
+| [interact.rs](crates/jiyi-ui/tests/interact.rs) 与 [encoded.rs](crates/jiyi-ui/tests/encoded.rs) | 用指针和键盘事件驱动来源选择、授权确认、预设、阵列、容器、扫描、预览、恢复和校验。另覆盖目录树、历史名称、WPS 版本、日志、指引、暂停与停止，以及按解码后内容计算候选摘要。 |
+| [xtask](xtask/tests/packaging.rs) | 合成 ELF 文件检查五种目标的 DEB 与便携包，拒绝错架构、错字节序和错 ABI。用替代的 `uname` 和 `od` 检查启动器选路与参数转发。工具内部另测归档、摘要和 glibc 动态符号识别。 |
+
+## 离屏界面与动效
+
+```sh
+cargo test --locked -p jiyi-ui --test snapshots -- --test-threads=1 --nocapture
+JIYI_REDUCE_MOTION=1 cargo test --locked -p jiyi-ui --test interact -- --test-threads=1
+```
+
+[快照测试](crates/jiyi-ui/tests/snapshots.rs) 将 PNG 写入 `target/snapshots/`。默认的 [CPU 渲染器](crates/jiyi-ui/tests/support/mod.rs) 在中间帧更新纹理，只在 `Harness::render` 时光栅化 egui 网格，处理裁剪、纹理采样和透明度混合。测试构建仍会编译 WGPU 相关依赖，默认运行路径无需显示器或图形适配器。有适配器时可在快照命令前添加 `JIYI_TEST_RENDERER=wgpu` 复查。自定义 GPU 绘制回调需要使用该模式。
+
+打开浅色和深色首页、任务、结果、WPS、校验、文件选择器和弹层，人工核对中文字体、文字截断、选中态、卡片边界以及按钮遮挡。修改间距后，先核对截图和控件位置，再调整坐标与状态断言。
+
+- `home_theme_switch_changes_artwork_only_for_this_session` 检查两种模式每次启动都用浅色、切换后复用盘片纹理，以及主题操作不会生成 `ui.json`。`license_modal_can_be_accepted` 检查默认同意仅本次有效。
+- `guide_wizard_supports_next_and_skip` 在 1400 × 900 和 1120 × 720 下分别测试两种主题。检查四步指引的前进、返回、直接跳转、完成和跳过，比较各页弹窗边界。复查 `interact-guide-step-*.png` 与 `interact-guide-small-dark-step-*.png` 中的标题、操作说明、跳过和翻页按钮。[指引截图](docs/UI_DESIGN.md#新手指引)
+- `result_panels_selection_and_wps_paging` 在两种窗口尺寸下测量卡片、底栏、勾选框及图标间距，在第 2 页勾选第 41 项后翻回首页。`results_filter_present_before_group_selection_and_keep_saved_choices` 和 `original_directory_shows_recovered_files_and_can_include_present` 检查默认隐藏现存、保留未知项、整组勾选、切换范围和 WPS 历史备份。`live_results_modal_pages_and_previews` 检查实时结果先筛选再分页，预览沿用原始 ID。
+- `result_filters_combine_types_paths_grades_and_size_without_losing_selection` 在 1400 × 900 浅色和 1120 × 720 深色窗口中跨类别选择 TXT 和 CSV，限定原目录、60 至 80 B、等级 B 和结构通过。检查大小范围倒置时的提示、弹窗位置、预览与应用后都匹配 2 项、保留 2 项勾选、悬停明细及取消修改。`filter_preview_respects_search_selection_and_present_scope` 检查叠加搜索、“只看已选”和现存范围后的格式数量及列表一致性。[筛选截图](docs/UI_DESIGN.md#结果筛选)
+
+`deep_scope_small_light_interactions` 在 1120 × 720 的浅色界面打开深扫选项，检查跨类选择、全选本类、清空本类和空搜索结果。输入 72 位数字作为起始偏移后，检查报错字段、弹层边界和原扫描配置。恢复默认后选择 .doc 和 .docx，设置 4 KiB 至 64 KiB、512 字节对齐，核对应用后的范围、格式和断点。查看 `interact-scope-small-light*.png` 时，检查末行格式、起止标签和底部操作按钮。
+
+[motion.rs](crates/jiyi-ui/src/motion.rs) 的单元测试覆盖负载解析、软件渲染识别、资源未知、启动门槛、动画中途降级和恢复余量。窗口实测时分别运行普通模式、`JIYI_REDUCE_MOTION=1 jiyi-recovery` 和 `jiyi-recovery --live`。每次退出后再启动下一种模式，避免触发单实例逻辑。
+
+- 普通模式下，可用并行度至少为 2、可用内存至少 512 MiB 且每核负载低于 0.85 时，切换主题、选择可扫描镜像、打开弹层，检查过渡和短暂的盘面扫光。静置后检查扫光停止。
+- 选择非零起点的深扫范围，核对百分比以所选范围为基准。补扫包含空隙和断点的多个受限区域时，核对本轮总量只包含待处理区间。核对原名时，检查当前卷、卷内位置、记录数和往返活动条，确认主扫描结束时的百分比已清除。对应测试见 [scan.rs](crates/jiyi-app/src/scan.rs)、[live.rs](crates/jiyi-app/src/live.rs) 和 [task.rs](crates/jiyi-ui/src/pages/task.rs)。
+- 在静态模式或检测到软件渲染时，主题、导航和弹层应直接显示目标状态。扫描进度和提示到期仍要更新。任务暂停期间计时与速率应冻结，继续和停止按钮仍可使用。
+- 在原名核对期间暂停，或启用静态模式，确认活动条变为固定圆点。点“直接查看结果”可结束这一轮核对。
+- 在资源受限的测试环境中复查降级。解除限制后，可用内存至少 768 MiB 且每核负载低于 0.70 才恢复动效。采样随绘制发生，移动指针或切换页面可触发下一帧。扫描进程的内存保护单独检查，具体阈值见[架构指南](docs/ARCHITECTURE.md)。
+
+## Linux 安装包和便携包
+
+[GitHub Actions](.github/workflows/release.yml) 为每个目标配置独立任务。下表描述工作流会执行的检查，实际结果以对应提交的运行记录为准。
+
+| 目标 | 自动化运行范围 |
+| --- | --- |
+| x86_64、ARM64 | 对应架构的 Linux 运行器执行工作区测试与 CPU 离屏检查，运行便携启动器的桌面和 CLI 版本查询及 CLI 自检。 |
+| LoongArch64 LP64D 对象 ABI v1 | 交叉编译后在 QEMU 用户态执行桌面与 CLI 的 `--version`。 |
+| MIPS64 N64 小端、MIPS64 N64 大端 | 大小端独立构建，各自使用匹配的 QEMU 用户态模拟器和系统库执行两个入口的 `--version`。 |
+
+各任务都检查 DEB 结构、架构和 glibc 声明，逐个比较安装包与便携包中的三个程序，再校验 `SHA256SUMS`。`--version` 在窗口初始化前返回。真实图形后端、设备驱动、桌面授权、输入法和安装行为需在目标机另行验收。合成 ELF 用例只检查打包逻辑。
+
+本地检查已生成的文件时，以下示例采用 `dist/` 下的 x86_64 安装包。其他目标使用对应的实际文件名。`xtask inspect` 读取包结构和 ELF 头，签名检查按[签名与发布更新](docs/BUILDING.md#签名与发布更新)执行。
+
+```sh
+cargo xtask inspect dist/jiyi-recovery_0.1.0.beta1-1_amd64.deb
+dpkg-deb -f dist/jiyi-recovery_0.1.0.beta1-1_amd64.deb Package Version Architecture Depends
+cd dist
+sha256sum --check SHA256SUMS
+```
+
+## 目标机验收
+
+使用普通桌面账号，在每个目标环境记录系统版本、CPU、字节序、ABI、glibc、桌面会话和图形驱动。安装版可用以下命令核对版本并查看协议。
+
+```sh
+uname -m
+dpkg --print-architecture
+getconf GNU_LIBC_VERSION
+readelf -h /bin/sh
+jiyi-recovery --version
+jiyi-recover --version
+jiyi-recover accept-license
+```
+
+两条版本命令应输出 `0.1.0-Beta-1`。阅读并同意协议后，执行 `jiyi-recover --agree self-test` 和 `jiyi-recover --live --agree self-test`。便携版在解压目录中执行 `./jiyi-live/start.sh --cli --agree self-test`。Linux 自检会核对引擎已知摘要及设备枚举，JSON 中 `passed` 应为 `true`，失败返回码为 6。对照 `arch` 和 `byte_order` 确认目标，另记录 `memory_available`、`index_budget` 与 `session_format`。MIPS64 两种字节序可能得到相同的 `uname -m`，需结合 `readelf` 和自检输出判断。
+
+### 启动与设置
+
+使用独立测试账号或空的 `XDG_CONFIG_HOME`，检查原配置目录下的 `jiyi-recovery/`。在安装版和 Live 模式分别验证以下操作。
+
+1. **临时工作区**。Linux 专项测试 `desktop_workspace_is_volatile` 分别在独立进程中创建安装版和 Live 工作区，核对目录权限、缓存重定向、设置隔离及退出清理。手动检查 XDG 配置、缓存、数据、状态目录及 `XCOMPOSECACHE`、`TMPDIR`、`TMP`、`TEMP` 都指向 tmpfs 或 ramfs，Mesa 和 NVIDIA 着色器磁盘缓存已关闭。[运行时设置](docs/ARCHITECTURE.md#linux-桌面工作区)
+2. **本次同意与外观**。仅同意本次运行，关闭指引，切换深色，退出并重新打开。检查仍从浅色启动且需要确认协议，原目录没有新增同意、外观或更新配置。检查“浅色”在左、“深色”在右，主题指示块与实际配色一致。
+3. **保存同意记录**。安装版另选“在本机记住同意”后应写入 `consent.json`，下次启动可跳过相同版本的协议和指引。Live 模式应重新确认协议。CLI 的 `--agree self-test` 仅对本次有效，安装模式下可用 `jiyi-recover accept-license --agree` 显式保存，再运行 `jiyi-recover self-test` 检查记录复用。
+4. **更新与反馈**　在安装版点击“检查更新”，检查仅请求元数据且不会写入 `updates.json`。仓库私有、响应无效或不可达时须显示检查失败。启用自动检查并保存后，检查配置仅包含格式标识与开关。关闭并保存应删除该文件。查看项目、作者、发布记录与 GitHub Issues 的链接。Live 模式暂停外部链接与更新设置写入。
+5. **发布通道**　检查 `dpkg-deb -f 文件名 X-Jiyi-Channel` 的结果为 1。同通道更新必须先通过签名与摘要核验。使用隔离的测试系统确认缺少通道的同名安装无法直接升级。
+
+### 设备与恢复
+
+1. **启动和输入**。在可用的 X11、Wayland 会话中分别启动桌面，检查协议、引导、缩放、中文输入、文件选择与弹层关闭。用 `LIBGL_ALWAYS_SOFTWARE=1 jiyi-recovery` 检查软件渲染和静态交互。
+2. **镜像扫描**。用含现存、已删和状态未知样本的镜像扫描，在任务页查看实时结果，暂停后继续。确认默认隐藏已确认现存的记录，打开“包含现存文件”或选择“全部结果”后与 CLI 默认列表和 `manifest.json` 的 `candidates` 数组核对。保存 `.jiyi` 文件，重启后用同一镜像载入，比较候选数量、历史名称、预览和勾选。重复保存到原路径应保留已有会话。
+3. **导出和核验**。选择另一块物理磁盘上的目录恢复样本，核对 `report.html`、`manifest.json` 与副本内容。在校验页载入该清单，再改动一份测试副本并复查，确认能定位异常。仅导出报告时另查 `directory.html`。
+4. **授权与介质**。使用专用测试盘，先取消一次授权再重新选择，核对设备容量、只读确认和同盘提示。分别检查安装版助手和便携版 UDisks2 路径。若设备支持 SMART 且已安装 `smartmontools`，查看健康信息。容错镜像需检查中断后的进度记录、续传和回读结果。
+5. **备份和日志**。用样本目录检查 WPS 分组、版本对比与另存。确认原始异常记录默认关闭，手动启用需确认，重启后恢复默认。内存模式下退出后核对临时工作区已清理，保存在外部目录的会话和恢复文件仍可打开。
+
+提交问题时附上可复现步骤、使用的命令、退出码、目标架构及预期与实际结果。注明使用的是合成样本、模拟器、虚拟机还是实机，截图和日志中请移除私人路径、设备标识和文件内容。

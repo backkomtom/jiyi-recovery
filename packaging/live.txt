@@ -1,0 +1,32 @@
+辑佚数据恢复 · Live 便携版 0.1.0-Beta-1
+
+这个压缩包运行在已有的 Linux 桌面中。请在待恢复硬盘之外的持久磁盘或 Live 临时桌面上解压，进入目录运行
+
+    sh start.sh
+
+请用普通用户运行。启动器按处理器和字节序选择 engines 中对应的程序。下载时请确认压缩包名称包含所需的架构。
+
+    amd64        x86_64
+    arm64        aarch64
+    loong64      LoongArch64 上游 LP64D ABI v1，glibc 2.36 起
+    mips64el     MIPS64r2 小端 N64
+    mips64       MIPS64r2 大端 N64
+
+其余架构需要 glibc 2.28 或更新版本。桌面需要 X11 或 Wayland、OpenGL（支持 Mesa 软件渲染）和 xkbcommon。启动脚本使用 sh、uname、dirname、od 和 tr。字体已内置。
+
+设备列表优先使用 lsblk。精简系统上，程序也能从 /sys/block 和 /proc 读取设备信息。文件系统显示“待识别”时，选中设备，点“只读识别”确认可用的扫描方式。便携版通过 GIO 和 UDisks2 只读访问受限设备。
+
+同一用户再次启动会唤回现有窗口。切换到便携版前，请先保存会话并退出已运行的安装版。请在窗口顶部确认显示“内存模式”。
+
+按需选择分区或镜像。扫描结果、协议状态和日志保存在内存中。桌面启动时会在可写的 tmpfs 或 ramfs 上创建临时工作区，正常退出时清理。系统仍可能使用磁盘交换、日志、自动挂载或持久化存储。请避免挂载原盘，尽可能使用无磁盘交换的 Live 环境。
+
+命令行下先阅读协议，同意后每次操作单独传入 --agree：
+
+    sh start.sh --cli accept-license
+    sh start.sh --cli --agree scan /media/backup/disk.img --mode deep
+
+请把会话、日志及恢复结果保存到另一块持久磁盘。Live 版暂停在线更新和偏好写入。
+
+保存会话时请使用 .jiyi 后缀。仅可读写辑佚 v1 会话、恢复清单和容错镜像续作记录。
+
+许可见 LICENSE、NOTICE 与 THIRD-PARTY-NOTICES.txt。反馈请在联网设备上访问 https://github.com/backkomtom/jiyi-recovery/issues 。请删除路径、文件名、序列号等个人信息。

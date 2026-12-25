@@ -1,0 +1,415 @@
+辑佚数据恢复 · 软件许可与第三方声明
+==========================================
+
+一、原创代码、设计与文档
+Required Notice: Copyright 2026 backkomtom (https://github.com/backkomtom)
+项目地址 https://github.com/backkomtom/jiyi-recovery
+**本项目原创代码、界面设计、图标和文档采用 PolyForm Noncommercial License 1.0.0。
+本软件属于源码可见（source-available）软件，并非 OSI 认可的开源许可证；许可仅允许许可原文
+规定的非商业用途，商业使用不在许可范围内，需另行取得维护者的书面授权。**
+分发副本时，请附上许可原文或官方链接，并保留 Required Notice 行。详见随包的 LICENSE 与 NOTICE。
+商业授权咨询可通过 https://github.com/backkomtom/jiyi-recovery/issues 联系维护者。
+https://polyformproject.org/licenses/noncommercial/1.0.0
+第三方软件、字体、图标及单独声明的元数据按各自条款授权。
+打包元数据文件 packaging/debian/jiyi-recovery.metainfo.xml 依 AppStream 规范单独标注为 CC0-1.0。
+
+二、随程序分发的开源组件
+具体版本见随包 Cargo.lock。第（一）至（三）节按用途概述主要组件；完整的 Linux 目标构建期与
+运行期依赖清单（含作者、版权、许可表达式与许可全文索引）见 THIRD-PARTY-LICENSES.txt 与第九节。
+安装版将这些文件放在 /usr/share/doc/jiyi-recovery/，便携版将这些文件放在 jiyi-live/，
+各字体许可见 fonts/。用户协议与隐私政策单独放在安装版 /usr/lib/jiyi-recovery/legal/ 或
+便携版 legal/。源码中的汇总文件为 assets/legal/third-party-full.txt。
+
+（一）恢复内核与数据处理（jiyi-core / jiyi-app / jiyi-cli / jiyi-device）
+  serde / serde_json / serde_core / serde_derive      MIT OR Apache-2.0
+  itoa / zmij 等序列化辅助                              MIT OR Apache-2.0 / MIT
+  sha2 / sha1 / digest / hmac / blake2 / pbkdf2       MIT OR Apache-2.0
+  sm3（国密摘要）                                      MIT OR Apache-2.0
+  flate2（Rust 后端，含 miniz_oxide、adler2、simd-adler32、simdutf8 等）
+                                                      MIT OR Apache-2.0 / MIT OR Zlib OR Apache-2.0 / 0BSD OR MIT OR Apache-2.0 / MIT
+  crc32fast / cfg-if                                   MIT OR Apache-2.0
+  proc-macro2 / quote / syn / version_check            MIT OR Apache-2.0 / MIT/Apache-2.0
+  unicode-ident（含 Unicode-3.0）                      (MIT OR Apache-2.0) AND Unicode-3.0
+  aho-corasick / memchr / byteorder                    Unlicense OR MIT（本项目选用 MIT）
+  cfb（Office 复合文档）                                MIT
+  encoding_rs                                          (Apache-2.0 OR MIT) AND BSD-3-Clause
+  roxmltree                                            MIT OR Apache-2.0
+  libc                                                 MIT OR Apache-2.0
+  aes / ctr / cipher / aead / crypto-common            MIT OR Apache-2.0
+  ccm                                                  Apache-2.0 OR MIT
+  xts-mode                                             MIT
+  argon2 / inout                                       MIT OR Apache-2.0
+  base64                                               MIT OR Apache-2.0
+  base64ct                                             Apache-2.0 OR MIT
+  subtle（恒定时间比较）                               BSD-3-Clause
+  zeroize                                              Apache-2.0 OR MIT
+  ruzstd（Zstandard 解压）                             MIT
+  block-buffer / typenum                               MIT OR Apache-2.0
+  generic-array                                        MIT
+  once_cell / thiserror                                MIT OR Apache-2.0
+  libloading（部分动态加载路径）                        ISC
+  getrandom                                            MIT OR Apache-2.0
+  zerocopy                                             BSD-2-Clause OR Apache-2.0 OR MIT
+
+（二）桌面界面与图形（jiyi-ui）
+  egui / eframe / epaint / ecolor / emath              MIT OR Apache-2.0
+  egui-winit / egui_glow                               MIT OR Apache-2.0
+  winit                                                Apache-2.0
+  glutin / glutin_*_sys                                Apache-2.0；glutin-winit  MIT（项目内 vendor/glutin-winit 另有补丁）
+  gl_generator / khronos_api                           Apache-2.0
+  glow                                                 MIT OR Apache-2.0 OR Zlib
+  raw-window-handle / cursor-icon / xkeysym            MIT OR Apache-2.0 OR Zlib
+  ab_glyph / ab_glyph_rasterizer / owned_ttf_parser    Apache-2.0
+  image                                                MIT OR Apache-2.0
+  byteorder-lite                                       Unlicense OR MIT
+  png / fdeflate                                       MIT OR Apache-2.0
+  miniz_oxide                                          MIT OR Zlib OR Apache-2.0
+  zune-jpeg / zune-core                                MIT OR Apache-2.0 OR Zlib
+  moxcms                                               BSD-3-Clause OR Apache-2.0
+  arboard（剪贴板）                                     MIT OR Apache-2.0
+  webbrowser                                           MIT OR Apache-2.0
+  x11rb / x11rb-protocol / as-raw-xcb-connection       MIT OR Apache-2.0
+  x11-dl / xcursor                                     MIT
+  wayland-client / wayland-backend / wayland-protocols* / wayland-scanner / wayland-sys  MIT
+    （wayland-protocols-plasma 的 crate 元数据为 MIT；其源码包内附带的 KDE Wayland 协议 XML
+    包含 LGPL-2.1-or-later、MIT-CMU、BSD-3-Clause 声明，完整原文见 THIRD-PARTY-LICENSES.txt）
+  smithay-client-toolkit / smithay-clipboard / calloop / calloop-wayland-source  MIT
+  rustix / linux-raw-sys                               Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  errno                                                MIT OR Apache-2.0
+  bitflags / parking_lot / lock_api / smallvec         MIT OR Apache-2.0
+  bytemuck / bytemuck_derive                           Zlib OR Apache-2.0 OR MIT
+  fnv                                                  Apache-2.0 / MIT
+  dpi                                                  Apache-2.0 AND MIT
+  url / idna / percent-encoding                        MIT OR Apache-2.0
+  idna_adapter                                         Apache-2.0 OR MIT
+  ICU 国际化组件（icu_* / litemap / tinystr / yoke / zerovec / zerotrie 等）  Unicode-3.0
+  epaint_default_fonts（egui 默认回退字体）            (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0
+    - Hack                                        MIT（含 Bitstream Vera 声明，见 assets/legal/egui-fonts/Hack-LICENSE.txt）
+    - Ubuntu Light / Ubuntu Font Licence 1.0      UFL-1.0（见 assets/legal/egui-fonts/Ubuntu-UFL.txt）
+    - Noto Emoji                                  SIL OFL 1.1（见 assets/legal/egui-fonts/NotoEmoji-OFL.txt）
+    - emoji-icon-font                             MIT（见 assets/legal/egui-fonts/emoji-icon-font-mit-license.txt）
+
+（三）更新、安装与打包辅助
+  flate2 / sha2 / image / png 等 Rust crate 用于更新包校验与解包，已列入第（一）（二）节及第九节。
+  curl / openssl / dpkg / dpkg-deb / apt-get / pkexec / smartctl / lsblk / notify-send / xdg-open
+    为运行时按需调用的系统组件，不随本程序分发，由发行版按其许可证提供。
+
+（四）平台专用依赖与测试/开发依赖（不进入 Linux 正式安装包）
+  Linux：gtk/GLib 相关库不链接；UDisks2/GLib/GIO 通过 dlopen 在运行时调用。
+  macOS 开发构建：objc / objc2 / objc2-* / core-foundation / core-graphics / metal / dispatch 等，
+    许可为 MIT、MIT OR Apache-2.0、Apache-2.0 OR MIT、Zlib OR Apache-2.0 OR MIT 等宽松许可。
+  Windows 依赖（若在 Windows 构建）：clipboard-win / error-code（BSL-1.0）、
+    windows / windows-sys / windows-targets 系列（MIT OR Apache-2.0）、winapi 系列（MIT/Apache-2.0）。
+  测试/开发依赖：egui_kittest / kittest / egui-wgpu / wgpu / naga / ash 等仅用于测试与快照，
+    不随正式安装包分发；其许可为 MIT OR Apache-2.0、Apache-2.0 或相应宽松许可
+    （含 accesskit / atspi / zbus、hexf-parse CC0-1.0、spirv Apache-2.0 等）。
+  其余仅出现在 Cargo.lock 中、未列入第九节的 crate 属于开发、测试、未启用可选特性或非 Linux
+  目标依赖，不随 Linux 安装包分发。
+
+三、字体（SIL Open Font License 1.1）
+  项目自选并内嵌的界面字体（均按界面实际用字做了子集裁剪，继续按 SIL OFL 1.1 分发）：
+    Inter
+      Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+      OFL-1.1（源码 crates/jiyi-ui/assets/fonts/OFL-Inter.txt；安装包 fonts/OFL-Inter.txt）
+    Noto Sans SC
+      Copyright 2014-2021 Adobe (http://www.adobe.com/), Reserved Font Name 'Source'
+      OFL-1.1（OFL-NotoSansSC.txt）。裁剪后的文件未使用保留字体名 'Source'。
+    JetBrains Mono
+      Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+      OFL-1.1（OFL-JetBrainsMono.txt）
+  另有 egui 默认回退字体：
+    Hack                  Copyright 2018 Source Foundry Authors；含 DejaVu 公有领域声明与
+                          Bitstream Vera 版权声明（Reserved Font Names "Bitstream" "Vera"），MIT
+    Ubuntu                Copyright 2011 Canonical Ltd.，Ubuntu Font Licence 1.0（UFL-1.0）
+    Noto Emoji            Copyright 2013 Google Inc. All Rights Reserved.，SIL OFL 1.1
+    emoji-icon-font       Copyright (c) 2014 John Slegers，MIT
+  上述许可文本见源码 assets/legal/egui-fonts/ 与安装包 /usr/share/doc/jiyi-recovery/fonts/。
+  字体文件未经修改者按原许可分发；裁剪后的项目字体仍按对应 SIL OFL 1.1 条款分发，
+  完整条款以随附许可文本为准。
+
+四、图标与品牌标识
+  辑佚品牌标识与界面线框图标由本项目绘制，随原创代码按第一条许可提供。
+  首页盘片插图借助 AI 图像生成工具根据项目设计提示生成，在适用法律允许的范围内
+  按第一条许可提供；该说明不表示任何 AI 工具提供方对本项目的认可、赞助或担保。
+  第三方字体与其他组件的授权以各自随包的许可文本为准。
+  文中出现的第三方名称、商标和标识归其各自权利人所有，仅用于说明或识别，不表示关联、认可或担保。
+
+五、系统组件（运行时按需调用，不随程序分发）
+  PolicyKit / pkexec、UDisks2、GLib/GIO、lsblk（util-linux）、smartmontools（smartctl）、
+  apt / dpkg / dpkg-deb、curl、openssl、notify-send、xdg-open。
+  以上组件由发行版提供，遵循各自的许可协议和隐私规则。
+
+六、致谢
+  本项目的实现得益于开源软件、开放规范和众多贡献者的工作。谨向以下项目、组织和个人致谢：
+
+  - Rust 编程语言、Cargo 与 crates.io 社区，以及所有开源依赖的作者和维护者。特别感谢：
+    egui / eframe / epaint（Emil Ernerfeldt 与贡献者）提供界面与绘制基础；
+    winit、glutin、glow、raw-window-handle 提供窗口与 OpenGL 接入；
+    serde、RustCrypto 系列 crate（aes、ccm、ctr、aead、argon2、pbkdf2、sha1、sha2、hmac、
+    blake2、sm3 等）提供序列化与密码学原语；image、png、zune-jpeg、flate2、ruzstd 提供
+    图像与压缩处理；cfb、roxmltree、quick-xml、encoding_rs 提供文档与编码处理；
+    wayland-rs、smithay-client-toolkit、x11rb、arboard、webbrowser 提供 Linux 桌面集成；
+    ab_glyph、owned_ttf_parser 提供字体解析。
+  - 字体项目与作者：The Inter Project Authors、Adobe 与 Noto 字体贡献者、JetBrains Mono Project
+    Authors、Source Foundry 与 Bitstream Vera / DejaVu 贡献者、Ubuntu 字体团队、
+    Noto Emoji 贡献者、emoji-icon-font 作者 John Slegers。
+  - 构建与发布工具：Zig 项目与 cargo-zigbuild、Rust 工具链、Debian dpkg 及 cargo 等自由软件工具。
+  - 公开文件系统规范、Linux 内核文档与数据恢复社区分享的研究成果，为本项目理解 ext2/3/4、NTFS、
+    FAT、exFAT、HFS+/APFS、XFS、F2FS、Btrfs 以及 LVM、RAID、LUKS、BitLocker 等格式与卷管理
+    机制提供了重要参考。
+  - 所有使用、测试本项目并提供反馈和建议的用户与贡献者。
+
+  上述致谢仅表达感谢，不表示被致谢方对本项目的认可、赞助、合作或担保，也不构成对其商标或
+  其他权利的额外授权。被致谢开源组件的具体版权与许可条款以本声明、THIRD-PARTY-LICENSES.txt
+  及随包许可文本为准。
+
+七、无担保声明
+本程序按“现状”提供，不附带任何明示或暗示的担保。恢复结果受介质覆盖、物理损坏、文件系统状态、
+固件行为、驱动兼容性及操作配置影响，请在恢复后使用原应用逐份核对。各组件许可与本声明不一致的，
+以对应组件许可证为准。
+
+八、其他许可文本（附录）
+以下汇总部分需单独提示的许可文本；其余依赖的完整许可原文见 THIRD-PARTY-LICENSES.txt。
+subtle（BSD-3-Clause）
+Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.
+Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved.
+Redistribution and use in source and binary forms, with or without modification, are permitted
+provided that the following conditions are met:
+1. Redistributions of source code must retain the above copyright notice, this list of conditions
+   and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions
+   and the following disclaimer in the documentation and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse
+   or promote products derived from this software without specific prior written permission.
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED
+WARRANTIES ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES ARISING IN ANY WAY OUT OF
+THE USE OF THIS SOFTWARE.
+
+encoding_rs（BSD-3-Clause / WHATWG）
+Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
+完整文本见 assets/legal/encoding_rs-WHATWG-BSD.txt 与 copyright；许可条件与上述 BSD-3-Clause 相同。
+
+Unicode-3.0（ICU 组件）
+Copyright © 2020-2024 Unicode, Inc.
+完整文本见 assets/legal/Unicode-3.0.txt 与 copyright。
+
+ISC（libloading）
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee
+is hereby granted, provided that the above copyright notice and this permission notice appear in all
+copies. THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
+SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS.
+
+xts-mode（MIT）
+Copyright 2020 Aphek Brito
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions: The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS",
+WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+
+多个可选许可的组件按所选条款分发。部分依赖的许可原文仅随其上游工作区提供，已在
+THIRD-PARTY-LICENSES.txt 中标注；本项目按其许可中的 Apache-2.0 条款分发，相关原文统一收录于随包
+THIRD-PARTY-APACHE-2.0.txt。
+
+九、Linux 目标依赖清单（构建期与运行期第三方 crate）
+以下清单由 cargo metadata 与 Linux 目标依赖树生成，按名称排序；名称大小写、版本与许可证表达式均取自各 crate 元数据。
+清单包含编译期与运行期依赖（例如 cc、pkg-config、proc-macro2、syn 等仅用于构建，不随二进制分发）；
+同一 crate 的多个版本分别列出；可选平台依赖（macOS / Windows / 测试）不在本清单内，见上文第（四）节。
+
+  ab_glyph                        0.2.33        Apache-2.0
+  ab_glyph_rasterizer             0.1.10        Apache-2.0
+  adler2                          2.0.1         0BSD OR MIT OR Apache-2.0
+  aead                            0.5.2         MIT OR Apache-2.0
+  aes                             0.8.4         MIT OR Apache-2.0
+  ahash                           0.8.17        MIT OR Apache-2.0
+  aho-corasick                    1.1.5         Unlicense OR MIT
+  arboard                         3.7.0         MIT OR Apache-2.0
+  argon2                          0.5.3         MIT OR Apache-2.0
+  as-raw-xcb-connection           1.0.1         MIT OR Apache-2.0
+  autocfg                         1.5.2         Apache-2.0 OR MIT
+  base64                          0.22.1        MIT OR Apache-2.0
+  base64ct                        1.8.3         Apache-2.0 OR MIT
+  bitflags                        2.13.2        MIT OR Apache-2.0
+  blake2                          0.10.6        MIT OR Apache-2.0
+  block-buffer                    0.10.4        MIT OR Apache-2.0
+  bytemuck                        1.25.2        Zlib OR Apache-2.0 OR MIT
+  bytemuck_derive                 1.12.1        Zlib OR Apache-2.0 OR MIT
+  byteorder                       1.5.1         Unlicense OR MIT
+  byteorder-lite                  0.1.0         Unlicense OR MIT
+  calloop                         0.13.0        MIT
+  calloop                         0.14.5        MIT
+  calloop-wayland-source          0.3.0         MIT
+  calloop-wayland-source          0.4.2         MIT
+  cc                              1.15.0        MIT OR Apache-2.0
+  ccm                             0.5.0         Apache-2.0 OR MIT
+  cfb                             0.10.0        MIT
+  cfg-if                          1.0.5         MIT OR Apache-2.0
+  cfg_aliases                     0.2.2         MIT
+  cipher                          0.4.4         MIT OR Apache-2.0
+  core_detect                     1.0.0         MIT/Apache-2.0
+  cpufeatures                     0.2.17        MIT OR Apache-2.0
+  crc32fast                       1.5.6         MIT OR Apache-2.0
+  crypto-common                   0.1.7         MIT OR Apache-2.0
+  ctr                             0.9.2         MIT OR Apache-2.0
+  cursor-icon                     1.2.0         MIT OR Apache-2.0 OR Zlib
+  digest                          0.10.7        MIT OR Apache-2.0
+  displaydoc                      0.2.7         MIT OR Apache-2.0
+  dlib                            0.5.3         MIT
+  document-features               0.2.12        MIT OR Apache-2.0
+  downcast-rs                     1.2.1         MIT/Apache-2.0
+  dpi                             0.1.2         Apache-2.0 AND MIT
+  ecolor                          0.31.1        MIT OR Apache-2.0
+  eframe                          0.31.1        MIT OR Apache-2.0
+  egui                            0.31.1        MIT OR Apache-2.0
+  egui-winit                      0.31.1        MIT OR Apache-2.0
+  egui_glow                       0.31.1        MIT OR Apache-2.0
+  emath                           0.31.1        MIT OR Apache-2.0
+  encoding_rs                     0.8.44        (Apache-2.0 OR MIT) AND BSD-3-Clause
+  errno                           0.3.15        MIT OR Apache-2.0
+  epaint                          0.31.1        MIT OR Apache-2.0
+  epaint_default_fonts            0.31.1        (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0
+  fdeflate                        0.3.7         MIT OR Apache-2.0
+  find-msvc-tools                 0.1.18        MIT OR Apache-2.0
+  flate2                          1.1.11        MIT OR Apache-2.0
+  fnv                             1.0.7         Apache-2.0 / MIT
+  form_urlencoded                 1.2.3         MIT OR Apache-2.0
+  generic-array                   0.14.7        MIT
+  gethostname                     1.1.0         Apache-2.0
+  getrandom                       0.4.4         MIT OR Apache-2.0
+  gl_generator                    0.14.0        Apache-2.0
+  glow                            0.16.0        MIT OR Apache-2.0 OR Zlib
+  glutin                          0.32.3        Apache-2.0
+  glutin-winit                    0.5.0         MIT
+  glutin_egl_sys                  0.7.1         Apache-2.0
+  glutin_glx_sys                  0.6.1         Apache-2.0
+  hmac                            0.12.1        MIT OR Apache-2.0
+  icu_collections                 2.4.0         Unicode-3.0
+  icu_locale_core                 2.4.0         Unicode-3.0
+  icu_normalizer                  2.4.0         Unicode-3.0
+  icu_normalizer_data             2.4.0         Unicode-3.0
+  icu_properties                  2.4.0         Unicode-3.0
+  icu_properties_data             2.4.0         Unicode-3.0
+  icu_provider                    2.4.0         Unicode-3.0
+  idna                            1.1.0         MIT OR Apache-2.0
+  idna_adapter                    1.2.2         Apache-2.0 OR MIT
+  image                           0.25.10       MIT OR Apache-2.0
+  inout                           0.1.4         MIT OR Apache-2.0
+  itoa                            1.0.19        MIT OR Apache-2.0
+  khronos_api                     3.1.0         Apache-2.0
+  libc                            0.2.192       MIT OR Apache-2.0
+  libloading                      0.8.9         ISC
+  linux-raw-sys                   0.12.1        Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  linux-raw-sys                   0.4.15        Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  litemap                         0.8.3         Unicode-3.0
+  litrs                           1.1.0         MIT OR Apache-2.0
+  lock_api                        0.4.14        MIT OR Apache-2.0
+  log                             0.4.35        MIT OR Apache-2.0
+  memchr                          2.8.4         Unlicense OR MIT
+  memmap2                         0.9.12        MIT OR Apache-2.0
+  memoffset                       0.9.1         MIT
+  miniz_oxide                     0.8.9         MIT OR Zlib OR Apache-2.0
+  miniz_oxide                     0.9.1         MIT OR Zlib OR Apache-2.0
+  moxcms                          0.8.2         BSD-3-Clause OR Apache-2.0
+  multiversion_no_op              1.0.0         Apache-2.0 OR MIT
+  nohash-hasher                   0.2.0         Apache-2.0 OR MIT
+  num-traits                      0.2.19        MIT OR Apache-2.0
+  once_cell                       1.21.4        MIT OR Apache-2.0
+  owned_ttf_parser                0.25.3        Apache-2.0
+  parking_lot                     0.12.5        MIT OR Apache-2.0
+  parking_lot_core                0.9.12        MIT OR Apache-2.0
+  pbkdf2                          0.12.2        MIT OR Apache-2.0
+  percent-encoding                2.3.2         MIT OR Apache-2.0
+  pin-project-lite                0.2.19        Apache-2.0 OR MIT
+  pkg-config                      0.3.34        MIT OR Apache-2.0
+  png                             0.18.1        MIT OR Apache-2.0
+  polling                         3.12.0        Apache-2.0 OR MIT
+  potential_utf                   0.1.6         Unicode-3.0
+  proc-macro2                     1.0.107       MIT OR Apache-2.0
+  profiling                       1.0.18        MIT OR Apache-2.0
+  pxfm                            0.2.2         BSD-3-Clause OR Apache-2.0
+  quick-xml                       0.41.0        MIT
+  quote                           1.0.47        MIT OR Apache-2.0
+  raw-window-handle               0.6.2         MIT OR Apache-2.0 OR Zlib
+  roxmltree                       0.20.0        MIT OR Apache-2.0
+  rustix                          0.38.44       Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  rustix                          1.1.7         Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  rustversion                     1.0.23        MIT OR Apache-2.0
+  ruzstd                          0.8.3         MIT
+  scoped-tls                      1.0.1         MIT/Apache-2.0
+  scopeguard                      1.2.0         MIT OR Apache-2.0
+  serde                           1.0.230       MIT OR Apache-2.0
+  serde_core                      1.0.230       MIT OR Apache-2.0
+  serde_derive                    1.0.230       MIT OR Apache-2.0
+  serde_json                      1.0.157       MIT OR Apache-2.0
+  sha1                            0.10.7        MIT OR Apache-2.0
+  sha2                            0.10.9        MIT OR Apache-2.0
+  shlex                           2.0.1         MIT OR Apache-2.0
+  simd-adler32                    0.3.10        MIT
+  simdutf8                        0.1.5         MIT OR Apache-2.0
+  slab                            0.4.12        MIT
+  sm3                             0.4.2         MIT OR Apache-2.0
+  smallvec                        1.16.7        MIT OR Apache-2.0
+  smithay-client-toolkit          0.19.2        MIT
+  smithay-client-toolkit          0.20.0        MIT
+  smithay-clipboard               0.7.3         MIT
+  smol_str                        0.2.2         MIT OR Apache-2.0
+  stable_deref_trait              1.2.1         MIT OR Apache-2.0
+  static_assertions               1.1.0         MIT OR Apache-2.0
+  subtle                          2.6.1         BSD-3-Clause
+  syn                             2.0.119       MIT OR Apache-2.0
+  syn                             3.0.10        MIT OR Apache-2.0
+  synstructure                    0.14.0        MIT
+  thiserror                       1.0.69        MIT OR Apache-2.0
+  thiserror                       2.0.21        MIT OR Apache-2.0
+  thiserror-impl                  1.0.69        MIT OR Apache-2.0
+  thiserror-impl                  2.0.21        MIT OR Apache-2.0
+  tinystr                         0.8.5         Unicode-3.0
+  tracing                         0.1.45        MIT
+  tracing-core                    0.1.37        MIT
+  ttf-parser                      0.25.1        MIT OR Apache-2.0
+  typenum                         1.20.1        MIT OR Apache-2.0
+  unicode-ident                   1.0.27        (MIT OR Apache-2.0) AND Unicode-3.0
+  url                             2.5.9         MIT OR Apache-2.0
+  utf8_iter                       1.1.0         Apache-2.0 OR MIT
+  utf_types                       1.0.0         Apache-2.0 OR MIT
+  uuid                            1.30.0        Apache-2.0 OR MIT
+  version_check                   0.9.5         MIT/Apache-2.0
+  wayland-backend                 0.3.17        MIT
+  wayland-client                  0.31.15       MIT
+  wayland-csd-frame               0.3.0         MIT
+  wayland-cursor                  0.31.14       MIT
+  wayland-protocols               0.32.13       MIT
+  wayland-protocols-experimental  20250721.0.1  MIT
+  wayland-protocols-misc          0.3.12        MIT
+  wayland-protocols-plasma        0.3.12        MIT
+  wayland-protocols-wlr           0.3.12        MIT
+  wayland-scanner                 0.31.11       MIT
+  wayland-sys                     0.31.11       MIT
+  web-time                        1.1.0         MIT OR Apache-2.0
+  webbrowser                      1.2.8         MIT OR Apache-2.0
+  winit                           0.30.13       Apache-2.0
+  writeable                       0.6.4         Unicode-3.0
+  x11-dl                          2.21.0        MIT
+  x11rb                           0.13.2        MIT OR Apache-2.0
+  x11rb-protocol                  0.13.2        MIT OR Apache-2.0
+  xcursor                         0.3.12        MIT
+  xkbcommon-dl                    0.4.2         MIT
+  xkeysym                         0.2.1         MIT OR Apache-2.0 OR Zlib
+  xml-rs                          0.8.29        MIT
+  xts-mode                        0.5.1         MIT
+  yoke                            0.8.4         Unicode-3.0
+  yoke-derive                     0.8.4         Unicode-3.0
+  zerocopy                        0.8.66        BSD-2-Clause OR Apache-2.0 OR MIT
+  zerofrom                        0.1.8         Unicode-3.0
+  zerofrom-derive                 0.1.8         Unicode-3.0
+  zeroize                         1.9.2         Apache-2.0 OR MIT
+  zerotrie                        0.2.5         Unicode-3.0
+  zerovec                         0.11.9        Unicode-3.0
+  zerovec-derive                  0.11.7        Unicode-3.0
+  zmij                            1.0.23        MIT
+  zune-core                       0.5.5         MIT OR Apache-2.0 OR Zlib
+  zune-jpeg                       0.5.17        MIT OR Apache-2.0 OR Zlib

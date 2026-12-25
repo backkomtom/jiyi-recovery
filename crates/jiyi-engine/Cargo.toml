@@ -1,0 +1,16 @@
+[package]
+name = "jiyi-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Engine process for Jiyi Recovery (JSON-line protocol over stdio)"
+
+[[bin]]
+name = "jiyi-engine"
+path = "src/main.rs"
+
+[dependencies]
+jiyi-core = { path = "../jiyi-core" }

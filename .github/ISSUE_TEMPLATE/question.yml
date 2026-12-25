@@ -1,0 +1,45 @@
+name: 使用问题 / 其他
+description: 使用咨询、文档疑问或其他不适合归为 Bug 或功能建议的问题
+title: "[Question] "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先阅读 [README](https://github.com/backkomtom/jiyi-recovery/blob/main/README.md) 和[常见问题](https://github.com/backkomtom/jiyi-recovery/blob/main/README.md#常见问题)。
+        **请勿在公开 Issue 中提交真实磁盘镜像、路径、文件名、用户名、设备标识、密钥或恢复口令。**
+        安全或隐私问题请按 [SECURITY.md](https://github.com/backkomtom/jiyi-recovery/blob/main/SECURITY.md) 使用私密报告。
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已阅读 README 和常见问题，并搜索了已有 Issue
+          required: true
+        - label: 我已确认内容不包含个人隐私或敏感数据
+          required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: 软件版本、系统与架构
+      placeholder: 例如：0.1.0-Beta-1，国产 Linux 桌面，amd64
+    validations:
+      required: true
+
+  - type: textarea
+    id: question
+    attributes:
+      label: 问题描述
+      description: 请具体说明你想了解什么，或遇到了什么疑问
+    validations:
+      required: true
+
+  - type: textarea
+    id: tried
+    attributes:
+      label: 已尝试的操作（可选）
+      description: 你查阅过哪些文档或尝试过哪些步骤？
+    validations:
+      required: false

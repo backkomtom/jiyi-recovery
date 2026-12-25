@@ -1,0 +1,104 @@
+name: 问题反馈（Bug 报告）
+description: 报告安装、扫描、预览、恢复或界面方面的异常
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请确认：
+
+        - 已搜索[已有 Issue](https://github.com/backkomtom/jiyi-recovery/issues)，没有重复；
+        - **请勿提交真实磁盘镜像、恢复文件、用户名、文件名、卷标、路径、设备标识、密钥或恢复口令**；
+        - 涉及安全或隐私漏洞请勿公开提交，请按 [SECURITY.md](https://github.com/backkomtom/jiyi-recovery/blob/main/SECURITY.md) 使用私密报告。
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索已有 Issue，并确认这不是重复问题
+          required: true
+        - label: 我已阅读 README 和常见问题，并确认内容已脱敏
+          required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 系统平台
+      description: 请选择你使用的 Linux 桌面环境类型
+      options:
+        - 国产 Linux 桌面
+        - Debian / Ubuntu 系
+        - Fedora / RHEL 系
+        - Arch / 其他滚动发行版
+        - 其他（请在下方补充）
+    validations:
+      required: true
+
+  - type: input
+    id: distro
+    attributes:
+      label: 系统版本与桌面环境
+      placeholder: 例如：系统版本 20.x，X11 或 Wayland，内核版本
+    validations:
+      required: true
+
+  - type: dropdown
+    id: arch
+    attributes:
+      label: 处理器架构
+      options:
+        - amd64 / x86_64
+        - arm64 / aarch64
+        - loong64 / loongarch64
+        - MIPS64 小端
+        - mips64 / MIPS64 大端
+        - 不确定（可运行 uname -m 查看）
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 软件版本与安装方式
+      placeholder: 例如：0.1.0-Beta-1，DEB 安装版 / Live 便携版
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题描述
+      description: 请描述发生了什么，以及你期望的结果
+      placeholder: 请尽量准确描述现象和出现的时机
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开……
+        2. 选择……
+        3. 点击……
+        4. 出现……
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图（可选，请先脱敏）
+      description: 可粘贴脱敏后的错误信息、环境详情与自检结果；请勿包含路径、文件名、用户名、序列号或密钥
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息（可选）
+      description: 是否使用 Live 模式、虚拟磁盘、加密卷、RAID 或容器等；其他相关背景
+    validations:
+      required: false

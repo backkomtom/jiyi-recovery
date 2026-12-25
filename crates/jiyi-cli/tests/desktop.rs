@@ -1,0 +1,661 @@
+//! Exercise the regular CLI and its embedded worker. Inputs and outputs live in
+//! a private directory. All session fixtures start with a fresh scan.
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+struct Case(PathBuf);
+impl Case {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "jiyi-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+    fn file(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+    fn call(&self, args: &[&str], ok: bool) -> Vec<Value> {
+        let output = Command::new(env!("CARGO_BIN_EXE_jiyi-recover"))
+            .args(["--cli", "--live", "--agree"])
+            .args(args)
+            .current_dir(&self.0)
+            .env("XDG_CONFIG_HOME", self.file("config"))
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            ok,
+            "{args:?}  {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!self.file("config").exists());
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect()
+    }
+    fn scan(&self) {
+        let mut image = vec![23; 512];
+        image.extend_from_slice(CONTACT);
+        image.resize(16384, 0);
+        fs::write(self.file("disk.img"), &image).unwrap();
+        let rows = self.call(
+            &["scan", "disk.img", "--mode", "deep", "-s", "case.jiyi"],
+            true,
+        );
+        assert_eq!(rows[0]["ext"], "vcf");
+        assert_eq!(fs::read(self.file("disk.img")).unwrap(), image);
+    }
+}
+impl Drop for Case {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+const CONTACT: &[u8] = b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Offline\r\nEND:VCARD\r\n";
+
+fn seal_session(mut text: String, count: usize) -> String {
+    let footer = serde_json::json!({
+        "end": true,
+        "count": count,
+        "sha256": format!("{:x}", Sha256::digest(text.as_bytes()))
+    });
+    text.push_str(&format!("{footer}\n"));
+    text
+}
+
+// 目标 Linux 文件系统允许非 UTF-8 字节序列，开发机的 APFS 拒绝创建此类文件。
+#[cfg(target_os = "linux")]
+#[test]
+fn cli_preserves_non_utf8_source_and_session_paths() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let d = Case::new();
+    let source = OsStr::from_bytes(b"disk-\xfd.img");
+    let session = OsStr::from_bytes(b"case-\xfc.jiyi");
+    let mut data = CONTACT.to_vec();
+    data.resize(8192, 0);
+    fs::write(d.0.join(source), data).unwrap();
+    let run = |action: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_jiyi-recover"))
+            .current_dir(&d.0)
+            .args(["--live", "--agree", action])
+            .arg(source)
+            .arg("-s")
+            .arg(session)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    let scan = run("scan");
+    assert!(d.0.join(session).is_file());
+    assert_eq!(run("list"), scan);
+}
+
+#[test]
+fn version_accepts_global_options_without_recording_consent() {
+    let d = Case::new();
+    let version = Command::new(env!("CARGO_BIN_EXE_jiyi-recover"))
+        .env("XDG_CONFIG_HOME", d.file("config"))
+        .args(["--agree", "--version"])
+        .output()
+        .unwrap();
+    assert!(!d.file("config").exists());
+    assert_eq!(
+        String::from_utf8(version.stdout).unwrap().trim(),
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
+#[test]
+fn session_import_rejects_oversized_names_and_inconsistent_checkpoint() {
+    let d = Case::new();
+    d.scan();
+    let data = fs::read_to_string(d.file("case.jiyi")).unwrap();
+    let mut lines = data.lines();
+    let mut meta: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let entry: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let check = |meta: &Value, n: usize, ok: bool| {
+        let mut text = format!("{meta}\n");
+        for i in 0..3 {
+            let mut row = entry.clone();
+            row["alternates"] = serde_json::json!(vec!["a".repeat(4096); n]);
+            row["ranges"][0][0] = Value::from(512 + i * 128);
+            text.push_str(&format!("{row}\n"));
+        }
+        fs::write(d.file("changed.jiyi"), seal_session(text, 3)).unwrap();
+        d.call(&["list", "disk.img", "-s", "changed.jiyi"], ok)
+    };
+    assert_eq!(check(&meta, 15, true).len(), 3);
+    assert!(check(&meta, 16, false).is_empty());
+    meta["checkpoints"]["deep"]["restricted"] = Value::from(2);
+    meta["checkpoints"]["deep"]["regions"] = serde_json::json!([[0, 512], [0, 512]]);
+    assert!(check(&meta, 1, false).is_empty());
+}
+
+#[test]
+fn only_marked_v1_sessions_import_and_resume() {
+    let d = Case::new();
+    d.scan();
+    let original = fs::read_to_string(d.file("case.jiyi")).unwrap();
+    let mut lines = original.lines();
+    let header: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    assert_eq!(header["schema"], "org.jiyi.recovery.session");
+    assert_eq!(header["session_format"], 1);
+    assert_eq!(header["agreement"], "1");
+    let row = lines.next().unwrap();
+    assert_eq!(seal_session(format!("{header}\n{row}\n"), 1), original);
+    for key in ["schema", "session_format", "checkpoints"] {
+        let mut invalid = header.clone();
+        invalid.as_object_mut().unwrap().remove(key);
+        let stream = seal_session(format!("{invalid}\n{row}\n"), 1);
+        fs::write(d.file("renamed.jiyi"), stream).unwrap();
+        d.call(&["list", "disk.img", "-s", "renamed.jiyi"], false);
+    }
+    let mut invalid = header;
+    invalid["session_format"] = 2.into();
+    let stream = seal_session(format!("{invalid}\n{row}\n"), 1);
+    fs::write(d.file("renamed.jiyi"), stream).unwrap();
+    d.call(
+        &[
+            "scan",
+            "disk.img",
+            "--resume",
+            "renamed.jiyi",
+            "-s",
+            "new.jiyi",
+        ],
+        false,
+    );
+    assert!(!d.file("new.jiyi").exists());
+    fs::write(d.file("renamed.jsonl"), &original).unwrap();
+    d.call(&["list", "disk.img", "-s", "renamed.jsonl"], false);
+    let rejected = Command::new(env!("CARGO_BIN_EXE_jiyi-recover"))
+        .current_dir(&d.0)
+        .args([
+            "--live",
+            "--agree",
+            "scan",
+            "missing.img",
+            "-s",
+            "invalid.jsonl",
+        ])
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("扩展名为 .jiyi"));
+    assert!(!d.file("invalid.jsonl").exists());
+    let crlf = original.replace('\n', "\r\n");
+    fs::write(d.file("input.JIYI"), &crlf).unwrap();
+    let rows = d.call(
+        &[
+            "scan",
+            "disk.img",
+            "--resume",
+            "input.JIYI",
+            "-s",
+            "new.jiyi",
+        ],
+        true,
+    );
+    assert_eq!(rows, d.call(&["list", "disk.img", "-s", "case.jiyi"], true));
+    assert_eq!(fs::read_to_string(d.file("input.JIYI")).unwrap(), crlf);
+    let new = fs::read_to_string(d.file("new.jiyi")).unwrap();
+    let header: Value = serde_json::from_str(new.lines().next().unwrap()).unwrap();
+    assert_eq!(header["version"], env!("CARGO_PKG_VERSION"));
+    let preview = d.call(&["preview", "disk.img", "-s", "new.jiyi", "1"], true);
+    assert_eq!(preview[0]["text"].as_str().unwrap().as_bytes(), CONTACT);
+}
+
+#[test]
+fn explicit_salvage_clears_choices_and_checkpoints_only_after_truncation() {
+    use jiyi_app::{Access, Session, Source};
+    std::env::set_var("JIYI_ENGINE", env!("CARGO_BIN_EXE_jiyi-recover"));
+    let d = Case::new();
+    d.scan();
+    let data = fs::read_to_string(d.file("case.jiyi")).unwrap();
+    let mut lines = data.lines();
+    let header = lines.next().unwrap();
+    let mut row: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    row["selected"] = 1.into();
+    let saved = format!("{header}\n{row}\n");
+    let path = d.file("copy.jiyi");
+    fs::write(&path, seal_session(saved.clone(), 1)).unwrap();
+    let mut session =
+        Session::new(Source::open(&d.file("disk.img"), false, Access::Desktop).unwrap());
+    session.load(&path, false).unwrap();
+    assert_eq!(session.index.rows[0].selected, 1);
+    assert!(session.points["deep"].complete);
+    let mut invalid: Value = serde_json::from_str(header).unwrap();
+    invalid.as_object_mut().unwrap().remove("schema");
+    for rejected in [
+        format!("{invalid}\n{row}\n"),
+        format!("{saved}{{\"end\":true}}\n"),
+        seal_session(saved.clone(), 2),
+    ] {
+        fs::write(&path, rejected).unwrap();
+        assert!(session.load(&path, true).is_err());
+        assert_eq!(session.index.rows[0].selected, 1);
+        assert!(session.points["deep"].complete);
+    }
+    fs::write(&path, format!("{saved}{{\"end\":")).unwrap();
+    assert!(session
+        .load(&path, false)
+        .unwrap_err()
+        .to_string()
+        .starts_with("partial:"));
+    assert_eq!(session.index.rows[0].selected, 1);
+    session.load(&path, true).unwrap();
+    assert_eq!(session.index.rows[0].selected, 0);
+    assert!(session.points.is_empty());
+    assert!(session.notice.contains("截断"));
+}
+
+#[test]
+fn session_preview_export_and_recheck() {
+    let d = Case::new();
+    d.scan();
+    let before = fs::read(d.file("case.jiyi")).unwrap();
+    let assessed = d.call(
+        &[
+            "list",
+            "disk.img",
+            "-s",
+            "case.jiyi",
+            "--type",
+            "vcf",
+            "--assess",
+        ],
+        true,
+    );
+    assert_eq!(assessed.len(), 1);
+    assert_eq!(assessed[0]["selected"], 0);
+    assert!(!assessed[0]["assessment"].as_str().unwrap().is_empty());
+    assert_eq!(fs::read(d.file("case.jiyi")).unwrap(), before);
+    let rows = d.call(&["preview", "disk.img", "-s", "case.jiyi", "1"], true);
+    assert!(rows[0]["text"].as_str().unwrap().contains("Offline"));
+    let report = d.call(
+        &[
+            "recover",
+            "disk.img",
+            "-s",
+            "case.jiyi",
+            "-o",
+            ".",
+            "--type",
+            "vcf",
+        ],
+        true,
+    );
+    let dir = Path::new(report[0]["directory"].as_str().unwrap());
+    let manifest = dir.join("manifest.json");
+    let file = manifest.to_str().unwrap();
+    assert_eq!(d.call(&["verify", file], true)[0]["verified"], 1);
+    let info: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    assert_eq!(info["schema"], "org.jiyi.recovery.manifest");
+    assert_eq!(info["manifest_format"], 1);
+    let copy = dir.join(info["results"][0]["path"].as_str().unwrap());
+    assert_eq!(fs::read(&copy).unwrap(), CONTACT);
+    fs::write(copy, b"edited").unwrap();
+    d.call(&["verify", file], false);
+}
+#[test]
+fn source_change_bad_trailer_and_overwrite_are_rejected() {
+    let d = Case::new();
+    d.scan();
+    let session = d.file("case.jiyi");
+    let original = fs::read(&session).unwrap();
+    d.call(
+        &["scan", "disk.img", "--mode", "deep", "-s", "case.jiyi"],
+        false,
+    );
+    assert_eq!(fs::read(&session).unwrap(), original);
+    fs::write(d.file("truncated.jiyi"), &original[..original.len() - 13]).unwrap();
+    d.call(&["list", "disk.img", "-s", "truncated.jiyi"], false);
+    fs::write(d.file("disk.img"), vec![0; 16384]).unwrap();
+    d.call(&["list", "disk.img", "-s", "case.jiyi"], false);
+}
+#[test]
+fn wps_versions_keep_extensions_and_ignore_symlinks() {
+    let d = Case::new();
+    let folder = d.file("backup");
+    fs::create_dir(&folder).unwrap();
+    for ext in ["wps", "et", "dps"] {
+        fs::write(folder.join(format!("会议.{ext}.bak")), b"example").unwrap()
+    }
+    std::os::unix::fs::symlink(folder.join("会议.et.bak"), folder.join("linked.et")).unwrap();
+    let rows = d.call(&["wps", "backup"], true);
+    assert_eq!(rows.len(), 3);
+    let out = d.call(&["wps", "backup", "-o", ".", "--all"], true);
+    assert_eq!(out[0]["duplicates"], 2);
+}
+#[test]
+fn legacy_office_and_wps_streams_round_trip() {
+    use std::io::{Cursor, Write};
+
+    // Minimal CFB fixtures with one Word piece, a BIFF cell, or a PowerPoint text atom.
+    let d = Case::new();
+    let mut word = vec![0u8; 512];
+    word[0..2].copy_from_slice(&0xa5ecu16.to_le_bytes());
+    word[34..36].copy_from_slice(&22u16.to_le_bytes());
+    word[48..52].copy_from_slice(&2u32.to_le_bytes());
+    word[124..126].copy_from_slice(&34u16.to_le_bytes());
+    word[394..398].copy_from_slice(&21u32.to_le_bytes());
+    word.extend("正文".encode_utf16().flat_map(u16::to_le_bytes));
+    let mut table = vec![0u8; 21];
+    table[0] = 2;
+    table[1..5].copy_from_slice(&16u32.to_le_bytes());
+    table[9..13].copy_from_slice(&2u32.to_le_bytes());
+    table[15..19].copy_from_slice(&512u32.to_le_bytes());
+    let mut workbook = vec![9, 8, 4, 0, 0, 6, 5, 0, 3, 2, 14, 0, 1, 0, 1, 0, 0, 0];
+    workbook.extend_from_slice(&68000f64.to_le_bytes());
+    let mut slides = vec![15, 0, 232, 3, 12, 0, 0, 0, 0, 0, 160, 15, 4, 0, 0, 0];
+    slides.extend("演示".encode_utf16().flat_map(u16::to_le_bytes));
+    let cases = [
+        ("doc", "WordDocument", &word, "正文"),
+        ("xls", "Workbook", &workbook, "68000"),
+        ("ppt", "PowerPoint Document", &slides, "演示"),
+        ("wps", "WpsDocument", &word, "正文"),
+        ("et", "EtDocument", &workbook, "68000"),
+        ("dps", "DpsDocument", &slides, "演示"),
+    ];
+    let mut image = Vec::new();
+    let mut originals = Vec::new();
+    for (ext, stream, bytes, _) in cases {
+        let mut doc = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        doc.create_stream(stream).unwrap().write_all(bytes).unwrap();
+        if matches!(ext, "doc" | "wps") {
+            doc.create_stream("0Table")
+                .unwrap()
+                .write_all(&table)
+                .unwrap();
+        }
+        let data = doc.into_inner().into_inner();
+        image.extend_from_slice(&data);
+        image.extend_from_slice(&[0; 513]);
+        originals.push(data);
+    }
+    fs::write(d.file("office.img"), image).unwrap();
+    let rows = d.call(
+        &["scan", "office.img", "--mode", "deep", "-s", "office.jiyi"],
+        true,
+    );
+    assert_eq!(rows.len(), cases.len());
+    for (row, (ext, _, _, expected)) in rows.iter().zip(cases) {
+        assert_eq!(row["ext"], ext);
+        let id = row["id"].to_string();
+        let preview = d.call(&["preview", "office.img", "-s", "office.jiyi", &id], true);
+        assert!(
+            preview[0]["text"].as_str().unwrap().contains(expected),
+            "{ext}"
+        );
+    }
+    let result = d.call(
+        &[
+            "recover",
+            "office.img",
+            "-s",
+            "office.jiyi",
+            "-o",
+            ".",
+            "--all",
+            "--streams",
+        ],
+        true,
+    );
+    assert_eq!(result[0]["written"], 6);
+    assert_eq!(result[0]["streams"], 8);
+    let dir = Path::new(result[0]["directory"].as_str().unwrap());
+    let manifest = dir.join("manifest.json");
+    let info: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    for (copy, bytes) in info["results"].as_array().unwrap().iter().zip(originals) {
+        assert_eq!(
+            fs::read(dir.join(copy["path"].as_str().unwrap())).unwrap(),
+            bytes
+        );
+    }
+    let verify = ["verify", manifest.to_str().unwrap()];
+    assert_eq!(d.call(&verify, true)[0]["verified"], 14);
+    fs::write(dir.join("salvage/1/WordDocument.bin"), b"changed").unwrap();
+    d.call(&verify, false);
+}
+
+#[test]
+fn both_imaging_modes_round_trip() {
+    let d = Case::new();
+    d.scan();
+    for option in [None, Some("--rescue")] {
+        let mut args = vec!["image", "disk.img", "-o", "."];
+        args.extend(option);
+        let out = d.call(&args, true);
+        let result = out[0]["image"].as_str().unwrap();
+        assert_eq!(
+            fs::read(result).unwrap(),
+            fs::read(d.file("disk.img")).unwrap()
+        )
+    }
+}
+
+#[test]
+fn rescue_map_requires_v1_identity_before_creating_output() {
+    use jiyi_app::{imaging::Map, Access, Source};
+    let d = Case::new();
+    d.scan();
+    let source = Source::open(&d.file("disk.img"), false, Access::CommandLine).unwrap();
+    let image = fs::read(d.file("disk.img")).unwrap();
+    let prefix = &image[..4096];
+    fs::write(d.file("rescue.img.partial"), prefix).unwrap();
+    let mut data = serde_json::json!({
+        "schema": "org.jiyi.recovery.rescue", "format": 1,
+        "size": source.size, "source": source.identity,
+        "offset": prefix.len(), "gaps": [], "modified": source.modified(),
+        "sha256": format!("{:x}", Sha256::digest(prefix))
+    });
+    let record: Map = serde_json::from_value(data.clone()).unwrap();
+    data["checksum"] = record.seal().unwrap().into();
+    let map = d.file("rescue.map.json");
+    let mut unmarked = data.clone();
+    unmarked.as_object_mut().unwrap().remove("schema");
+    fs::write(&map, unmarked.to_string()).unwrap();
+    fs::create_dir(d.file("output")).unwrap();
+    let resume = [
+        "image",
+        "disk.img",
+        "-o",
+        "output",
+        "--resume-map",
+        "rescue.map.json",
+    ];
+    let gaps = ["gap-map", "rescue.map.json"];
+    d.call(&gaps, false);
+    d.call(&resume, false);
+    assert_eq!(fs::read_dir(d.file("output")).unwrap().count(), 0);
+    fs::write(&map, data.to_string()).unwrap();
+    assert_eq!(d.call(&gaps, true)[0]["read"], prefix.len());
+    let result = d.call(&resume, true);
+    assert_eq!(
+        fs::read(result[0]["image"].as_str().unwrap()).unwrap(),
+        image
+    );
+    assert_eq!(fs::read(d.file("rescue.img.partial")).unwrap(), prefix);
+}
+
+#[test]
+fn failed_session_import_does_not_publish_a_new_file() {
+    let d = Case::new();
+    d.scan();
+    let mut rows = fs::read_to_string(d.file("case.jiyi")).unwrap();
+    rows = rows.replace(".vcf", ".exe");
+    fs::write(d.file("changed.jiyi"), rows).unwrap();
+    d.call(
+        &[
+            "scan",
+            "disk.img",
+            "--resume",
+            "changed.jiyi",
+            "-s",
+            "new.jiyi",
+        ],
+        false,
+    );
+    assert!(!d.file("new.jiyi").exists())
+}
+
+#[test]
+fn targeting_respects_exact_boundaries_and_restores_settings() {
+    let d = Case::new();
+    let mut bytes = vec![0u8; 4096];
+    for pos in [512, 1024, 1539, 2048] {
+        bytes[pos..pos + CONTACT.len()].copy_from_slice(CONTACT);
+    }
+    let kml = b"<kml><Document/></kml>";
+    bytes[1152..1152 + kml.len()].copy_from_slice(kml);
+    fs::write(d.file("disk.img"), &bytes).unwrap();
+    let rows = d.call(
+        &[
+            "scan",
+            "disk.img",
+            "--types",
+            ".VCF",
+            "--range",
+            "1KiB:2KiB",
+            "--align",
+            "512",
+            "-s",
+            "scope.jiyi",
+        ],
+        true,
+    );
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["ranges"][0][0], 1024);
+    let again = d.call(
+        &[
+            "scan",
+            "disk.img",
+            "--resume",
+            "scope.jiyi",
+            "-s",
+            "again.jiyi",
+        ],
+        true,
+    );
+    assert_eq!(rows, again);
+    let header = fs::read_to_string(d.file("again.jiyi")).unwrap();
+    let meta: Value = serde_json::from_str(header.lines().next().unwrap()).unwrap();
+    assert_eq!(meta["position"], 2048);
+    assert_eq!(meta["checkpoints"]["deep"]["scope"]["align"], 512);
+    let report = d.call(&["report", "disk.img", "-s", "again.jiyi", "-o", "."], true);
+    let path = Path::new(report[0]["directory"].as_str().unwrap());
+    assert!(fs::read_to_string(path.join("directory.html"))
+        .unwrap()
+        .contains(".vcf"));
+    assert!(fs::read_to_string(path.join("report.html"))
+        .unwrap()
+        .contains("定向扫描"));
+    let more = d.call(
+        &[
+            "scan",
+            "disk.img",
+            "--resume",
+            "scope.jiyi",
+            "--types",
+            "kml",
+        ],
+        true,
+    );
+    assert_eq!(more.len(), 2);
+    let clipped = d.call(
+        &["scan", "disk.img", "--range", "1024:1040", "--types", "vcf"],
+        true,
+    );
+    assert!(clipped.is_empty());
+    for (key, value) in [
+        ("--align", "4"),
+        ("--range", "3:3"),
+        ("--range", "0:5KiB"),
+        ("--types", "unknown"),
+        ("--volume", "513"),
+    ] {
+        d.call(&["scan", "disk.img", key, value, "-s", "bad.jiyi"], false);
+        assert!(!d.file("bad.jiyi").exists());
+    }
+    assert_eq!(fs::read(d.file("disk.img")).unwrap(), bytes);
+}
+
+#[test]
+fn candidate_selection_and_no_overwrite() {
+    let d = Case::new();
+    let xml = b"<kml><Document/></kml>";
+    let bytes = [CONTACT, xml].concat();
+    fs::write(d.file("disk.img"), &bytes).unwrap();
+    let rows = d.call(
+        &["scan", "disk.img", "--mode", "deep", "-s", "case.jiyi"],
+        true,
+    );
+    assert_eq!(rows.len(), 2);
+    let xml_id = rows.iter().find(|r| r["ext"] == "kml").unwrap()["id"].to_string();
+    let out = d.call(
+        &[
+            "recover",
+            "disk.img",
+            "-s",
+            "case.jiyi",
+            "-o",
+            ".",
+            "--ids",
+            &xml_id,
+        ],
+        true,
+    );
+    assert_eq!(out[0]["written"], 1);
+    let dir = Path::new(out[0]["directory"].as_str().unwrap());
+    let copy = std::fs::read_dir(dir.join("files"))
+        .unwrap()
+        .flat_map(|e| std::fs::read_dir(e.unwrap().path()).unwrap())
+        .map(|e| e.unwrap().path())
+        .next()
+        .unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), xml);
+    assert_eq!(fs::read(d.file("disk.img")).unwrap(), bytes);
+}
+
+#[test]
+fn volume_search_crosses_window_and_rejects_unconfirmed_boot_sector() {
+    let d = Case::new();
+    let base = (4 << 20) - 512;
+    let mut data = vec![0u8; base + 65536];
+    let b = &mut data[base..];
+    b[3..11].copy_from_slice(b"NTFS    ");
+    b[11..13].copy_from_slice(&512u16.to_le_bytes());
+    b[13] = 1;
+    b[64] = (-10i8) as u8;
+    b[40..48].copy_from_slice(&128u64.to_le_bytes());
+    b[48..56].copy_from_slice(&8u64.to_le_bytes());
+    b[510..512].copy_from_slice(&[85, 170]);
+    fs::write(d.file("disk.img"), &data).unwrap();
+    assert!(d.call(&["partitions", "disk.img"], true).is_empty());
+    data[base + 4096..base + 4104].copy_from_slice(b"FILE\x30\0\x03\0");
+    fs::write(d.file("disk.img"), &data).unwrap();
+    let list = d.call(&["partitions", "disk.img"], true);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["base"], base);
+    assert_eq!(list[0]["fs"], "NTFS");
+    assert!(d
+        .call(&["partitions", "disk.img", "--range", "0:4MiB"], true)
+        .is_empty());
+}

@@ -1,0 +1,12 @@
+.git
+target
+dist
+*.deb
+*.tar.gz
+*.zip
+*.partial
+*.key
+*.pem
+!packaging/release-public.pem
+.DS_Store
+__MACOSX

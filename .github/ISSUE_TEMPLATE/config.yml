@@ -1,8 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 安全与隐私漏洞报告（私密）
-    url: https://github.com/backkomtom/jiyi-recovery/security/advisories/new
-    about: 请勿在公开 Issue 中披露安全漏洞、密钥、路径或个人数据；使用 GitHub 私密漏洞报告入口。
   - name: 用户协议与隐私政策
     url: https://github.com/backkomtom/jiyi-recovery/blob/main/assets/legal/agreement.txt
     about: 阅读用户协议、隐私政策和第三方许可声明。

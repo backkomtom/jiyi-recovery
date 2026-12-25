@@ -474,8 +474,8 @@ mod tests {
         block[off + 8..off + 10].copy_from_slice(&0u16.to_le_bytes());
         let mut cat = Catalog::new(&src, 3, "F2FS", "quick", &targets);
         dentries(&mut cat, 3, &block, true).unwrap();
-        assert_eq!(cat.link_of(101).unwrap(), &(3, "a.txt".into(), true));
-        assert_eq!(cat.link_of(102).unwrap(), &(3, "b.c".into(), false));
+        assert_eq!(cat.link_of(101).unwrap(), (3, "a.txt".into(), true));
+        assert_eq!(cat.link_of(102).unwrap(), (3, "b.c".into(), false));
         assert!(cat.link_of(103).is_none());
         assert!(cat.link_of(104).is_none());
         let mut cat = Catalog::new(&src, 3, "F2FS", "quick", &targets);

@@ -215,7 +215,7 @@ fn hit(
         chosen: 0,
         assessment: "ok".into(),
         assessment_detail: "目录项与数据范围一致".into(),
-        backup: None,
+        ..Default::default()
     }
 }
 

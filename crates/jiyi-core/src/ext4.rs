@@ -888,7 +888,7 @@ pub fn recover(src: &Source, action: &str, targets: &HashMap<usize, usize>) -> R
         };
         let backup = backups.get(&id);
         let row = json!({"name":info.path,"ranges":ranges,"grade":grade,"time":backup.copied().unwrap_or(hit.deleted),
-            "why":format!("{evidence} · inode {id}"),"path_state":info.state,"alternates":info.alternates,
+            "why":format!("{evidence} · inode {id}"),"path_state":info.state,"alternates":info.alternates,"raw_names":info.raw_names,
             "current":live,"residual":hit.residual,"match_only":only_matches || (live && backup.is_none()) || hit.residual});
         if let Some(&carved) = existing {
             if contiguous
@@ -939,6 +939,18 @@ mod tests {
             desc[8] = table;
         }
         Source::fixture(&data)
+    }
+
+    #[test]
+    fn gbk_directory_bytes_survive_path_resolution() {
+        let src = groups(21);
+        let fs = Fs::load(&src, true).unwrap();
+        let mut names = DirectoryIndex::default();
+        let entry = b"\x0b\0\0\0\x14\0\x0c\x01\xd6\xd0\xce\xc4\xce\xc4\xb5\xb5.txt";
+        names.add_block(entry, 2, None, &fs).unwrap();
+        let info = names.resolve(11);
+        assert_eq!(info.path, "中文文档.txt");
+        assert_eq!(info.raw_names[&info.path], "d6d0cec4cec4b5b52e747874");
     }
 
     #[test]

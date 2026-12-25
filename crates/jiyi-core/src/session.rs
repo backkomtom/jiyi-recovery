@@ -171,6 +171,13 @@ pub fn read(
             if count > MAX_HITS as u64 {
                 return Err("limit:候选条数达到上限，请按分区扫描。".into());
             }
+            // v1 writers assign IDs in stream order. Legacy rows may omit
+            // them, in which case the reader supplies that same ordinal.
+            if item.get("id").is_some_and(|id| id.as_u64() != Some(count)) {
+                return Err(
+                    format!("第 {number} 行候选编号重复或顺序无效，应为 #{count}。").into(),
+                );
+            }
             if item["ranges"].as_array().is_none_or(Vec::is_empty) || !item["why"].is_string() {
                 return Err(format!("第 {number} 行的候选文件信息无效。").into());
             }

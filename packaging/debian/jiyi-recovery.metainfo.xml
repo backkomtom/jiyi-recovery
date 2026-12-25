@@ -10,5 +10,5 @@
   <description><p>辑佚使用 Rust 实现本地文件恢复。支持 ext4、NTFS、FAT、exFAT、HFS+、APFS、XFS、F2FS 和 Btrfs。可只读访问支持的 LUKS、BitLocker 卷及 LVM，重组 RAID 阵列。</p><p>可扫描磁盘与虚拟镜像，查找丢失分区，按类型或范围深扫，创建容错镜像，以及对比和另存 WPS 历史备份。</p><p>桌面程序与命令行支持 x86_64、ARM64、LoongArch64 和 MIPS64 架构。</p></description>
   <launchable type="desktop-id">jiyi-recovery.desktop</launchable>
   <content_rating type="oars-1.1"/>
-  <releases><release version="0.1.0-Beta-1" date="2026-12-25" type="development"/></releases>
+  <releases><release version="0.1.0-Beta-2" date="2026-12-26" type="development"/></releases>
 </component>

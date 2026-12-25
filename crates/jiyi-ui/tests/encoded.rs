@@ -49,7 +49,7 @@ fn related_hash_uses_decoded_plan_for_encoded_hits() {
         chosen: 0,
         assessment: String::new(),
         assessment_detail: String::new(),
-        backup: None,
+        ..Default::default()
     });
     let hit = &session.index.rows[0];
     let digest = jiyi_ui::ops::hash_hit(&session, hit).unwrap();

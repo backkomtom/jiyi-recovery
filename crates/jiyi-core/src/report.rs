@@ -137,7 +137,12 @@ fn header(out: &mut impl Write, info: &Value) -> Result<()> {
     Ok(())
 }
 fn row(page: &mut impl Write, item: &Value, checks: &Value, only: bool) -> Result<()> {
-    let mut evidence = format!("{} · {}", text(&item["grade"]), text(&item["why"]));
+    let mut evidence = format!(
+        "#{} · {} · {}",
+        item["id"].as_u64().unwrap_or_default(),
+        text(&item["grade"]),
+        text(&item["why"])
+    );
     if let Some(key) = item["assessment"].as_str().filter(|k| !k.is_empty()) {
         evidence.push_str(&format!(
             " · 恢复前检查 {} · {}",
@@ -263,25 +268,42 @@ pub fn run(args: &[String]) -> Result<()> {
         "],\"export_cancelled\":{},\"candidates\":[",
         summary["cancelled"] == true
     )?;
+    let mut groups = std::collections::BTreeMap::<u64, Vec<u64>>::new();
+    let mut members = 0;
     count = 0;
     while record(&mut input, &mut buf)? {
         if count > 0 {
             manifest.write_all(b",")?;
         }
         manifest.write_all(&buf)?;
-        if only && count < 1000 {
-            row(
-                &mut page,
-                &serde_json::from_slice(&buf)?,
-                &info["checks"],
-                true,
-            )?;
+        if only && count < 1000
+            || members < 1000 && info["meta"]["conflict_count"].as_u64().unwrap_or(0) > 0
+        {
+            let item: Value = serde_json::from_slice(&buf)?;
+            if only && count < 1000 {
+                row(&mut page, &item, &info["checks"], true)?;
+            }
+            if let (Some(group), Some(id)) = (item["conflict_group"].as_u64(), item["id"].as_u64())
+            {
+                groups.entry(group).or_default().push(id);
+                members += 1;
+            }
         }
         count += 1;
     }
+    if !groups.is_empty() {
+        write!(page, "</tbody></table></div><h2>数据区重叠</h2><p>同组候选直接或间接共用数据块，可能发生覆盖。摘要只能核对导出副本。最多显示 1000 项，完整分组见 manifest.json 的 conflict_group。</p><div><table><tbody>")?;
+        for (group, ids) in groups {
+            write!(page, "<tr><th>冲突组 {group}</th><td>")?;
+            for id in ids {
+                write!(page, "#{id} ")?;
+            }
+            write!(page, "</td></tr>")?;
+        }
+    }
     finish(&mut page, &summary, only)?;
     page.flush()?;
-    manifest.write_all(b"]}")?;
+    write!(manifest, "],\"warnings\":{}}}", summary["warnings"])?;
     manifest.flush()?;
     Ok(())
 }

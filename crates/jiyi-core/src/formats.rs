@@ -3,6 +3,98 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+#[derive(Clone, Copy, Default)]
+pub enum NameEncoding {
+    #[default]
+    Auto,
+    Utf8,
+    Gb18030,
+    Escaped,
+}
+
+pub fn raw_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        write!(out, "{b:02x}").unwrap();
+    }
+    out
+}
+
+// Decode each component in isolation. Mixed-encoding directory trees are
+// common when a legacy volume has subsequently been used on a UTF-8 system.
+pub fn display_path(bytes: &[u8], encoding: NameEncoding) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    for (i, part) in bytes.split(|&b| b == b'/').enumerate() {
+        if i > 0 {
+            out.push('/');
+        }
+        if matches!(encoding, NameEncoding::Auto | NameEncoding::Utf8) {
+            if let Ok(s) = std::str::from_utf8(part) {
+                out.push_str(s);
+                continue;
+            }
+        }
+        if matches!(encoding, NameEncoding::Auto | NameEncoding::Gb18030) {
+            if let Some(s) =
+                encoding_rs::GB18030.decode_without_bom_handling_and_without_replacement(part)
+            {
+                out.push_str(&s);
+                continue;
+            }
+        }
+        for &b in part {
+            if b.is_ascii_graphic() && b != b'%' {
+                out.push(b as char);
+            } else {
+                write!(out, "%{b:02X}").unwrap();
+            }
+        }
+    }
+    out
+}
+
+// XML signatures double as the root-name allowlist for structural parsing.
+pub(crate) const XML_ROOTS: &[(&str, &str)] = &[
+    ("<kml", "kml"),
+    ("<gpx", "gpx"),
+    ("<FictionBook", "fb2"),
+    ("<plist", "plist"),
+    ("<TrainingCenterDatabase", "tcx"),
+    ("<COLLADA", "dae"),
+    ("<X3D", "x3d"),
+    ("<amf", "amf"),
+    ("<LandXML", "landxml"),
+    ("<graphml", "graphml"),
+    ("<gexf", "gexf"),
+    ("<mxfile", "drawio"),
+    ("<map", "mm"),
+    ("<score-partwise", "musicxml"),
+    ("<score-timewise", "musicxml"),
+    ("<museScore", "mscx"),
+    ("<rss", "rss"),
+    ("<feed", "atom"),
+    ("<opml", "opml"),
+    ("<xbel", "xbel"),
+    ("<playlist", "xspf"),
+    ("<MPD", "mpd"),
+    ("<smil", "smil"),
+    ("<tt", "ttml"),
+    ("<tmx", "tmx"),
+    ("<xliff", "xliff"),
+    ("<TS", "ts"),
+    ("<ui", "ui"),
+    ("<RCC", "qrc"),
+    ("<root", "resx"),
+    ("<pnml", "pnml"),
+    ("<qgis", "qgs"),
+];
+
+pub fn xml_type(ext: &str) -> bool {
+    XML_ROOTS.iter().any(|&(_, kind)| kind == ext)
+}
+
 pub const SIGNATURES: &[(&[u8], &str)] = &[
     (
         b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
@@ -14,20 +106,24 @@ pub const SIGNATURES: &[(&[u8], &str)] = &[
     (b"MThd", "mid"),
     (b"FORM", "aiff aifc"),
     (b"icns", "icns"),
+    (b"wOFF", "woff"), (b"wOF2", "woff2"),
+    (b"OTTO", "otf"), (b"\x00\x01\x00\x00", "ttf"),
+    (b"AT&TFORM", "djvu"),
+    (b"FWS", "swf"), (b"\x00\x00\x00\x0cjP  \r\n\x87\n", "jp2 jpx"),
+    (b"\x89MNG\r\n\x1a\n", "mng"), (b"\x8bJNG\r\n\x1a\n", "jng"),
+    (b"\x93NUMPY", "npy"), (b"DDS ", "dds"),
+    (b"FUJIFILMCCD-RAW ", "raf"),
     (b"8BPS", "psd"),
-    (b"<?xml", "svg kml gpx fb2 plist"),
     (b"<svg", "svg"),
-    (b"<kml", "kml"),
-    (b"<gpx", "gpx"),
-    (b"<FictionBook", "fb2"),
-    (b"<plist", "plist"),
     (b"BEGIN:VCARD", "vcf"),
     (b"BEGIN:VCALENDAR", "ics"),
     (
         b"PK\x03\x04",
         concat!("zip docx docm dotx dotm xlsx xlsm xlsb xltx xltm pptx pptm potx potm ppsx ppsm ",
         "vsdx vsdm kmz xps ofd uof uot uos uop jar apk odt ods odp odg odf odb ott ots otp epub ",
-        "ora kra 3mf ipa xmind pages numbers key whl"),
+        "ora kra 3mf ipa xmind pages numbers key whl otg odm oth odc odi otm sxw sxc sxi sxd sxg sxm stw stc sti std ",
+        "idml vsix nupkg war ear aar aab apks xapk appx xpi qgz ggb sb3 sb2 ",
+        "sketch mxl mscz npz xlam ppam sldx sldm"),
     ),
     (b"\xff\xd8\xff", "jpg"),
     (b"\x89PNG\r\n\x1a\n", "png"),
@@ -37,14 +133,14 @@ pub const SIGNATURES: &[(&[u8], &str)] = &[
     (b"MM\0*", "tiff"),
     (b"\xfd7zXZ\0", "xz"),
     (b"BM", "bmp"),
-    (b"RIFF", "avi wav webp"),
+    (b"RIFF", "avi wav webp ani rmi pal sf2 dls cdr qcp"),
     (b"SQLite format 3\0", "sqlite"),
     (b"7z\xbc\xaf\x27\x1c", "7z"),
-    (b"ftyp", "mp4 mov m4a m4v m4b 3gp 3g2 heic avif heif cr3"),
+    (b"ftyp", "mp4 mov m4a m4v m4b 3gp 3g2 heic avif heif cr3 m4p m4r f4v f4a f4b mj2"),
     (b"{\\rtf", "rtf"),
     (b"ID3", "mp3"),
-    (b"\x1f\x8b\x08", "gz"),
-    (b"OggS\0", "ogg opus"),
+    (b"\x1f\x8b\x08", "gz tgz svgz"),
+    (b"OggS\0", "ogg opus ogv spx"),
     (b"ustar", "tar"),
     (b"<!DOCTYPE html", "html"),
     (b"<html", "html"),
@@ -63,6 +159,7 @@ pub fn catalog() -> BTreeSet<&'static str> {
     SIGNATURES
         .iter()
         .flat_map(|(_, types)| types.split_whitespace())
+        .chain(XML_ROOTS.iter().map(|&(_, ext)| ext))
         .collect()
 }
 
@@ -154,17 +251,17 @@ pub fn parse_bytes(text: &str, label: &str) -> Result<Option<u64>, String> {
 #[allow(dead_code)]
 pub const GROUPS:[(&str,&str);12]=[
  ("全部类型",""),
- ("文档","doc docx docm dot dotx dotm ole wps wpt uot uof odt ott ofd pdf rtf txt md epub xps oxps pages mobi fb2 caj"),
- ("表格","xls xlsx xlsm xlsb xlt xltx xltm et ett uos ods ots csv tsv numbers"),
- ("演示","ppt pptx pptm pps ppsx ppsm potx potm dps dpt uop odp otp key"),
- ("图片","jpeg jpg png gif bmp webp tiff tif heic heif avif ico cur qoi icns svg psd raw nef cr2 cr3 dng arw"),
- ("视频","mp4 mov avi mkv webm m4v 3gp 3g2 wmv flv mpeg mpg mts ts rmvb"),
- ("音频","wav mp3 m4a m4b flac ogg opus aac wma mid midi aif aiff aifc au amr"),
- ("压缩包","zip rar 7z gz xz tar bz2 tgz zst jar apk cab deb rpm ipa whl"),
- ("设计与图纸","dwg dxf vsd vsdx vsdm odg odf ai eps cdr skp obj stl blend glb 3mf kmz kml gpx xmind ora kra"),
- ("数据库","sqlite sqlite3 db db3 sql mdb accdb odb dbf"),
+ ("文档","doc docx docm dot dotx dotm ole wps wpt uot uof odt ott ofd pdf rtf txt md epub xps oxps pages mobi fb2 caj odm oth otm sxw sxg stw djvu"),
+ ("表格","xls xlsx xlsm xlsb xlt xltx xltm et ett uos ods ots csv tsv numbers odc sxc stc xlam"),
+ ("演示","ppt pptx pptm pps ppsx ppsm potx potm dps dpt uop odp otp key sxi sti ppam sldx sldm"),
+ ("图片","jpeg jpg png gif bmp webp tiff tif heic heif avif ico cur qoi icns svg psd raw nef cr2 cr3 dng arw raf dds jp2 jpx ani pal mng jng svgz odi"),
+ ("视频","mp4 mov avi mkv webm m4v 3gp 3g2 wmv flv mpeg mpg mts ts rmvb f4v mj2 ogv swf mpd smil ttml"),
+ ("音频","wav mp3 m4a m4b flac ogg opus aac wma mid midi aif aiff aifc au amr rmi sf2 dls qcp m4p m4r f4a f4b spx musicxml mxl mscx mscz xspf"),
+ ("压缩包","zip rar 7z gz xz tar bz2 tgz zst jar apk cab deb rpm ipa whl vsix nupkg war ear aar aab apks xapk appx xpi"),
+ ("设计与图纸","dwg dxf vsd vsdx vsdm odg odf ai eps cdr skp obj stl blend glb 3mf kmz kml gpx xmind ora kra otg sxd sxm std idml qgz ggb sketch tcx dae x3d amf landxml graphml gexf drawio mm pnml qgs"),
+ ("数据库","sqlite sqlite3 db db3 sql mdb accdb odb dbf npy npz"),
  ("邮件与日程","eml msg mbox pst ost vcf ics"),
- ("网页与代码","html htm xml json css js tsx py c cpp go rs java yaml yml sh log ini conf plist")];
+ ("网页与代码","html htm xml json css js tsx py c cpp go rs java yaml yml sh log ini conf plist rss atom opml xbel tmx xliff ui qrc resx sb2 sb3 woff woff2 ttf otf")];
 
 pub fn backup_name(name: &str, detected: &str) -> Option<String> {
     let lower = name.to_ascii_lowercase();
@@ -210,4 +307,23 @@ pub fn backup_name(name: &str, detected: &str) -> Option<String> {
         stem = name
     }
     Some(format!("{stem}.{ext}"))
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+    #[test]
+    fn every_carved_type_can_be_selected_in_the_desktop_and_cli() {
+        let groups: BTreeSet<_> = GROUPS
+            .iter()
+            .flat_map(|(_, items)| items.split_whitespace())
+            .collect();
+        for ext in catalog() {
+            assert!(groups.contains(ext), "{ext} missing from filters");
+            assert!(Scope::parse(ext, ":", "0", 4096)
+                .unwrap()
+                .types
+                .contains(ext));
+        }
+    }
 }

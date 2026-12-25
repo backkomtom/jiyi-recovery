@@ -119,7 +119,38 @@ fn hint(file: &File, size: usize) -> io::Result<&'static str> {
     Ok("")
 }
 
+// OverlayFS may report the backing device on files and the overlay device
+// on directories. Compare mounts on open descriptors, including bind mounts.
+#[cfg(target_os = "linux")]
+fn mount_id(file: &File) -> Option<u64> {
+    let fd = file.as_raw_fd();
+    let mut stat = MaybeUninit::<libc::statx>::zeroed();
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_statx,
+            fd,
+            c"".as_ptr(),
+            libc::AT_EMPTY_PATH,
+            libc::STATX_MNT_ID,
+            stat.as_mut_ptr(),
+        )
+    };
+    if rc == 0 {
+        let stat = unsafe { stat.assume_init() };
+        if stat.stx_mask & libc::STATX_MNT_ID != 0 {
+            return Some(stat.stx_mnt_id);
+        }
+    }
+    // Older kernels expose mount IDs via procfs since Linux 3.15.
+    std::fs::read_to_string(format!("/proc/self/fdinfo/{fd}"))
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("mnt_id:")?.trim().parse().ok())
+}
+
 struct Inventory {
+    #[cfg(target_os = "linux")]
+    mount: Option<u64>,
     device: u64,
     inspected: usize,
     skipped: usize,
@@ -127,6 +158,13 @@ struct Inventory {
     maximum: usize,
 }
 impl Inventory {
+    fn same_mount(&self, _file: &File, device: u64) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Some(mount) = self.mount {
+            return mount_id(_file) == Some(mount);
+        }
+        device == self.device
+    }
     fn visit(&mut self, directory: File, base: &str, depth: usize) -> io::Result<()> {
         let mut dir = Directory::open(directory)?;
         let fd = unsafe { libc::dirfd(dir.0) };
@@ -169,9 +207,6 @@ impl Inventory {
         let device = stat.st_dev;
         #[cfg(not(target_os = "linux"))]
         let device = stat.st_dev as u64;
-        if device != self.device {
-            return Ok(());
-        }
         let directory = match stat.st_mode & libc::S_IFMT {
             libc::S_IFDIR if depth >= 24 => {
                 self.limited = true;
@@ -188,7 +223,7 @@ impl Inventory {
         };
         let file = disk::open_readonly_at(fd, name, directory)?;
         let meta = file.metadata()?;
-        if meta.dev() != self.device || meta.ino() != stat.st_ino {
+        if meta.dev() != device || meta.ino() != stat.st_ino || !self.same_mount(&file, device) {
             self.skipped += 1;
             return Ok(());
         }
@@ -224,6 +259,8 @@ pub fn run(args: &[String]) -> Result<()> {
     }
     let maximum = args.get(3).map_or(Ok(100000), |s| s.parse())?.min(100000);
     let mut inventory = Inventory {
+        #[cfg(target_os = "linux")]
+        mount: mount_id(&root),
         device: meta.dev(),
         inspected: 0,
         skipped: 0,

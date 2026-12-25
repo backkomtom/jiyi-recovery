@@ -265,12 +265,8 @@ pub(super) fn xml_root(h: &[u8]) -> Option<(&'static str, &'static str)> {
             root = root.get(find(root, b">")? + 1..)?.trim_ascii_start();
         }
     }
-    for (tag, ext) in [
-        ("kml", "kml"),
-        ("gpx", "gpx"),
-        ("FictionBook", "fb2"),
-        ("plist", "plist"),
-    ] {
+    for &(prefix, ext) in formats::XML_ROOTS {
+        let tag = &prefix[1..];
         if root.first() == Some(&b'<')
             && root[1..].starts_with(tag.as_bytes())
             && root
@@ -309,6 +305,23 @@ pub(super) fn xml(b: &[u8]) -> Option<Hit> {
     .ok()?;
     let root = doc.root_element();
     if root.tag_name().name() != tag || !root.children().any(|n| n.is_element()) {
+        return None;
+    }
+    let child = |name: &str| root.children().any(|node| node.has_tag_name(name));
+    let valid = match ext {
+        "mm" => child("node") && root.has_attribute("version"),
+        "atom" => root.tag_name().namespace() == Some("http://www.w3.org/2005/Atom"),
+        "rss" => child("channel"),
+        "ttml" => child("body") && root.tag_name().namespace().is_some(),
+        "xspf" => child("trackList"),
+        "resx" => child("resheader"),
+        "ts" => child("context"),
+        "ui" => child("widget"),
+        "drawio" => child("diagram"),
+        "mpd" => child("Period"),
+        _ => true,
+    };
+    if !valid {
         return None;
     }
     if b.get(n..n + 2) == Some(b"\r\n") {

@@ -162,6 +162,7 @@ impl App {
                 }
                 Ok(session) => {
                     let n = session.index.rows.len();
+                    let notice = session.notice.clone();
                     let (keys, groups) = ops::wps_keys(&session.index.rows);
                     self.session = Some(session);
                     self.wps_keys = keys;
@@ -175,7 +176,11 @@ impl App {
                     self.reset_session_view();
                     self.reset_filters();
                     self.log(LogLevel::Info, "查找 WPS 备份", &format!("{n} 份"));
-                    self.toast(Tone::Success, format!("找到 {n} 份 WPS 历史备份"));
+                    if notice.is_empty() {
+                        self.toast(Tone::Success, format!("找到 {n} 份 WPS 历史备份"));
+                    } else {
+                        self.toast(Tone::Warning, format!("找到 {n} 份 WPS 历史备份。{notice}"));
+                    }
                 }
             },
             JobDone::Export {
@@ -307,8 +312,16 @@ impl App {
                                 Tone::Warning,
                                 format!("发现 {issues} 项异常，已切换为仅看异常"),
                             );
+                        } else if plan.conflicts > 0 {
+                            self.toast(
+                                Tone::Warning,
+                                format!(
+                                    "副本摘要一致，{} 项存在数据区重叠，请核对原内容",
+                                    plan.conflicts
+                                ),
+                            );
                         } else {
-                            self.toast(Tone::Success, "校验通过");
+                            self.toast(Tone::Success, "副本摘要一致");
                         }
                     }
                     Err(e) => {

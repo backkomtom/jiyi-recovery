@@ -959,3 +959,36 @@ fn f2fs_quick_scan_previews_and_exports_named_file() {
     let copy = dir.join(manifest["results"][0]["path"].as_str().unwrap());
     assert_eq!(fs::read(copy).unwrap(), text);
 }
+
+#[test]
+fn gbk_path_round_trips_and_allows_escaped_export() {
+    let d = Case::new();
+    let mut image = xfs_image(b"legacy");
+    let at = image.windows(8).position(|s| s == b"note.txt").unwrap();
+    image[at..at + 8].copy_from_slice(b"\xd6\xd0\xce\xc4.txt");
+    fs::write(d.file("gbk.img"), image).unwrap();
+    let rows = d.call(
+        &["scan", "gbk.img", "--mode", "quick", "-s", "gbk.jiyi"],
+        true,
+    );
+    assert_eq!(rows[0]["name"], "中文.txt");
+    assert_eq!(rows[0]["raw_names"]["中文.txt"], "d6d0cec42e747874");
+    for (encoding, name) in [("auto", "中文.txt"), ("hex", "%D6%D0%CE%C4.txt")] {
+        let result = d.call(
+            &[
+                "recover",
+                "gbk.img",
+                "-s",
+                "gbk.jiyi",
+                "-o",
+                ".",
+                "--all",
+                "--name-encoding",
+                encoding,
+            ],
+            true,
+        );
+        let dir = Path::new(result[0]["directory"].as_str().unwrap());
+        assert_eq!(fs::read(dir.join("files").join(name)).unwrap(), b"legacy");
+    }
+}

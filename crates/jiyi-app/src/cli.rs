@@ -19,6 +19,7 @@ const HELP: &str = concat!(
   list 来源 -s 会话 [--assess] [--type doc xls | --folder 目录]
   preview 来源 -s 会话 ID
   recover 来源 -s 会话 -o 目录 (--ids 1 2 | --type ppt doc | --folder 目录 | --all) [--streams]
+          [--name-encoding auto|utf-8|gb18030|hex]
   report 来源 -s 会话 -o 目录
   wps 备份目录 [-o 输出目录 --ids 1 2]
   md-info 单个成员，或 md-info 首成员 --raid md [--member 其他成员]
@@ -63,7 +64,7 @@ impl Args {
                 "--bitlocker-slot" | "--luks-slot" | "--container" | "--lv" | "--member"
                 | "--stripe" | "--raid" | "--layout" | "--offset" | "--ids" | "--type"
                 | "--folder" | "--session" | "--output" | "--resume" | "--resume-map"
-                | "--mode" | "--range" | "--types" | "--align" | "--volume" => {
+                | "--name-encoding" | "--mode" | "--range" | "--types" | "--align" | "--volume" => {
                     let mut values = vec![];
                     if let Some(v) = inline {
                         values.push(v)
@@ -249,7 +250,12 @@ pub fn run_os(args: Vec<OsString>, live: bool) -> Result<i32> {
     let path = Path::new(&a.pos[1]);
     match action {
         "verify" => {
-            println!("{}", json!({"verified":verify(path)?}));
+            let plan = files::verify::verify_plan(path)?;
+            println!(
+                "{}",
+                json!({"verified":plan.total, "conflicts":plan.conflicts,
+                "scope":"仅核对副本与导出时的摘要，原文件内容及归属仍需确认"})
+            );
             return Ok(0);
         }
         "gap-map" => {
@@ -260,6 +266,14 @@ pub fn run_os(args: Vec<OsString>, live: bool) -> Result<i32> {
         | "image" | "list" | "preview" | "report" | "recover" | "wps" => {}
         _ => return Err(HELP.into()),
     }
+    let encoding = match a.opt("--name-encoding") {
+        Some(_) if action != "recover" => return Err("--name-encoding 仅用于 recover".into()),
+        None | Some("auto") => formats::NameEncoding::Auto,
+        Some("utf-8" | "utf8") => formats::NameEncoding::Utf8,
+        Some("gb18030" | "gbk") => formats::NameEncoding::Gb18030,
+        Some("hex") => formats::NameEncoding::Escaped,
+        _ => return Err("文件名编码可选 auto、utf-8、gb18030 或 hex".into()),
+    };
     for key in ["--session", "--resume"] {
         if let Some(path) = a.optional_path(key) {
             check_session_path(path)?;
@@ -508,6 +522,9 @@ pub fn run_os(args: Vec<OsString>, live: bool) -> Result<i32> {
         }
         return Ok(0);
     }
+    if action == "wps" && !sess.notice.is_empty() {
+        eprintln!("{}", sess.notice);
+    }
     if action != "wps" {
         sess.load(a.path("--session")?, false)?
     }
@@ -538,7 +555,13 @@ pub fn run_os(args: Vec<OsString>, live: bool) -> Result<i32> {
         a.select(&mut sess.index, true)?
     }
     let dir = a.output(&sess.src, a.path("--output")?, false)?;
-    let result = export(&mut sess, &dir, action == "report", a.has("--streams"))?;
+    let result = files::export_with_encoding(
+        &mut sess,
+        &dir,
+        action == "report",
+        a.has("--streams"),
+        encoding,
+    )?;
     println!("{result}");
     Ok(if stopped() {
         130

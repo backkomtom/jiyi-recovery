@@ -25,10 +25,12 @@ struct Row {
     #[serde(default)]
     streams: Vec<Entry>,
     error: Option<String>,
+    conflict_group: Option<usize>,
 }
 #[derive(Default, Copy, Clone, PartialEq, Eq)]
 pub struct Plan {
     pub total: usize,
+    pub conflicts: usize,
     pub streams: usize,
     pub failed: usize,
     pub interrupted: bool,
@@ -93,6 +95,7 @@ impl<'de> Visitor<'de> for Manifest<'_> {
                 .map_err(A::Error::custom)?;
                 continue;
             }
+            plan.conflicts += usize::from(row.conflict_group.is_some());
             plan.streams += row.streams.len();
             let file = Entry {
                 path: row.path,
@@ -234,6 +237,9 @@ fn check_files(
 }
 
 pub fn verify(path: &Path) -> Result<usize> {
+    Ok(verify_plan(path)?.total)
+}
+pub(crate) fn verify_plan(path: &Path) -> Result<Plan> {
     // Validate the entire manifest before opening any of its paths, even when
     // the JSON object stores its format fields after the result array.
     let plan = inspect(path)?;
@@ -250,7 +256,7 @@ pub fn verify(path: &Path) -> Result<usize> {
     if checked != plan {
         return Err("清单已更改，请重新选择".into());
     }
-    Ok(plan.total)
+    Ok(plan)
 }
 
 pub fn inspect(path: &Path) -> Result<Plan> {

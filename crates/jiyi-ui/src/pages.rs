@@ -2035,10 +2035,12 @@ pub fn verify_page(app: &mut App, ui: &mut Ui, cx: &Cx) {
             ("暂无记录", ChipKind::Neutral)
         } else if app.verify.issues() > 0 {
             ("发现异常", ChipKind::Warning)
+        } else if plan.conflicts > 0 {
+            ("数据区重叠", ChipKind::Warning)
         } else if plan.interrupted {
             ("已有副本通过", ChipKind::Success)
         } else {
-            ("校验通过", ChipKind::Success)
+            ("副本摘要一致", ChipKind::Success)
         };
         let other_color = gradient_mix(pal.primary, pal.danger, 0.5);
         let stats = [

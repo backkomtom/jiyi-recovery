@@ -59,6 +59,7 @@ pub fn normalize(h: &mut Hit, file: &dyn discover::Reader) -> Result<()> {
             }
             h.name = name;
             h.alternates = alternates;
+            h.retain_names();
             h.ext = extension(&h.name);
             h.why += REASON;
         }
@@ -120,7 +121,7 @@ pub fn inventory(root: &Path) -> Result<Session> {
         let Some(relative) = v["path"].as_str() else {
             if v["limited"] == true || number(&v, "skipped") > 0 {
                 sess.notice = format!(
-                    "跳过 {} 项，可能包含权限受限或层级过深的目录。",
+                    "跳过 {} 项，可能涉及跨挂载点、权限受限、条目变动或目录层级过深。",
                     number(&v, "skipped")
                 )
             }

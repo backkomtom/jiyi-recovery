@@ -169,15 +169,14 @@ fn safe(s: &str) -> String {
         part.into()
     }
 }
-fn output_name(h: &Hit) -> String {
+fn output_name(h: &Hit, name: &str) -> String {
     let mut path = vec!["files".to_owned()];
     if h.path_state == "partial" {
         path.push("部分路径".into())
     } else if h.path_state != "full" && h.mode != "quick" {
         path.push(safe(&h.ext).to_uppercase())
     }
-    let mut parts = h
-        .name
+    let mut parts = name
         .split('/')
         .filter(|s| !matches!(*s, "" | "." | ".."))
         .map(safe)
@@ -350,7 +349,13 @@ fn family_for_office(s: &str) -> &str {
         _ => s,
     }
 }
-fn copy_one(src: &Source, h: &Hit, root: &Path, streams: bool) -> Result<Value> {
+fn copy_one(
+    src: &Source,
+    h: &Hit,
+    root: &Path,
+    streams: bool,
+    encoding: formats::NameEncoding,
+) -> Result<Value> {
     let backup = h.backup.as_ref().map(|b| b.open()).transpose()?;
     let (input, size): (&dyn engine::Input, u64) = if let Some(f) = &backup {
         (f, h.size)
@@ -358,7 +363,7 @@ fn copy_one(src: &Source, h: &Hit, root: &Path, streams: bool) -> Result<Value> 
         src.check_hit(h)?;
         (&src.file, src.size)
     };
-    create(root, &output_name(h), |out| {
+    create(root, &output_name(h, &h.export_name(encoding)?), |out| {
         let copied = transfer_plan(input, size, &h.ranges, Some(out), &h.encoded)?;
         out.sync_all()?;
         if src.raw && transfer_plan(input, size, &h.ranges, None, &h.encoded)? != copied {
@@ -393,6 +398,15 @@ pub fn export(
     report_only: bool,
     streams: bool,
 ) -> Result<Value> {
+    export_with_encoding(session, target, report_only, streams, Default::default())
+}
+pub(crate) fn export_with_encoding(
+    session: &mut Session,
+    target: &Target,
+    report_only: bool,
+    streams: bool,
+    encoding: formats::NameEncoding,
+) -> Result<Value> {
     target.check(&session.src)?;
     if session.mode != "wps" {
         session.src.verify()?
@@ -426,6 +440,7 @@ pub fn export(
     let mut meta = session.meta();
     meta["schema"] = json!(MANIFEST_SCHEMA);
     meta["manifest_format"] = json!(MANIFEST_FORMAT);
+    meta["conflict_count"] = json!(rows.iter().filter(|h| h.conflict_group.is_some()).count());
     meta["directory_tree"] = json!(report_only);
     meta["date"] = json!(date(now()));
     meta["report_only"] = json!(report_only);
@@ -449,7 +464,7 @@ pub fn export(
                 break;
             }
             let mut result = json!(h);
-            match copy_one(&session.src, h, &root, streams) {
+            match copy_one(&session.src, h, &root, streams, encoding) {
                 Err(e) => {
                     result["error"] = json!(e.to_string());
                     failed.push(h.id)
@@ -465,6 +480,12 @@ pub fn export(
                     }
                     review += usize::from(info["structure"] == "review");
                     limited += usize::from(info["structure"] == "limited");
+                    if let Some(peer) = h.overlap_with {
+                        let extra = info["warning"].as_str().unwrap_or("");
+                        info["warning"] = json!(format!(
+                            "与 #{peer} 数据区重叠，摘要一致也无法确认原内容。{extra}"
+                        ));
+                    }
                     warnings += usize::from(info.get("warning").is_some());
                     extracted += info["streams"].as_array().map_or(0, Vec::len);
                     result
@@ -563,37 +584,35 @@ pub fn preview(src: &mut Source, h: &Hit) -> Result<Preview> {
         if let Ok(v) = json_input("preview-archive", &data) {
             text = v.as_str().unwrap_or_default().into()
         }
-    } else if matches!(
-        h.ext.as_str(),
-        "txt"
-            | "csv"
-            | "tsv"
-            | "rtf"
-            | "md"
-            | "svg"
-            | "xml"
-            | "log"
-            | "json"
-            | "html"
-            | "ics"
-            | "vcf"
-            | "eml"
-            | "sql"
-            | "kml"
-            | "gpx"
-            | "fb2"
-            | "plist"
-            | "py"
-            | "rs"
-            | "c"
-            | "js"
-            | "go"
-            | "java"
-            | "yaml"
-            | "sh"
-            | "ini"
-            | "cpp"
-    ) {
+    } else if formats::xml_type(&h.ext)
+        || matches!(
+            h.ext.as_str(),
+            "txt"
+                | "csv"
+                | "tsv"
+                | "rtf"
+                | "md"
+                | "svg"
+                | "xml"
+                | "log"
+                | "json"
+                | "html"
+                | "ics"
+                | "vcf"
+                | "eml"
+                | "sql"
+                | "py"
+                | "rs"
+                | "c"
+                | "js"
+                | "go"
+                | "java"
+                | "yaml"
+                | "sh"
+                | "ini"
+                | "cpp"
+        )
+    {
         let b = &data[..data.len().min(65536)];
         let enc = encoding_rs::Encoding::for_bom(b)
             .map(|pair| pair.0)
@@ -688,7 +707,7 @@ mod tests {
             chosen: 0,
             assessment: String::new(),
             assessment_detail: String::new(),
-            backup: None,
+            ..Default::default()
         }
     }
 

@@ -601,8 +601,8 @@ mod tests {
             }
             let mut cat = Catalog::new(&src, 256, "XFS", "quick", &targets);
             f.short(&mut cat, 256, &data, true).unwrap();
-            assert_eq!(cat.link_of(101).unwrap(), &(256, "foo".into(), true));
-            assert_eq!(cat.link_of(102).unwrap(), &(256, "bar.txt".into(), true));
+            assert_eq!(cat.link_of(101).unwrap(), (256, "foo".into(), true));
+            assert_eq!(cat.link_of(102).unwrap(), (256, "bar.txt".into(), true));
             // 截断的条目被安全忽略。
             let mut cat = Catalog::new(&src, 256, "XFS", "quick", &targets);
             f.short(&mut cat, 256, &data[..data.len() - 1], true)
@@ -647,7 +647,7 @@ mod tests {
         free[pos + n - 2..pos + n].copy_from_slice(&(pos as u16).to_be_bytes());
         let mut cat = Catalog::new(&src, 256, "XFS", "quick", &targets);
         f.directory(&mut cat, 256, &free, true).unwrap();
-        assert_eq!(cat.link_of(77).unwrap(), &(256, "old".into(), false));
+        assert_eq!(cat.link_of(77).unwrap(), (256, "old".into(), false));
 
         // v5 目录块需要 CRC 与 owner 校验，并包含 ftype 字节。
         let f5 = Fs {

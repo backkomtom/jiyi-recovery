@@ -3,7 +3,7 @@
 //! 纯 Rust、只读的离线文件恢复内核。包含：
 //! - 只读来源抽象：原始镜像、虚拟磁盘（VHD/VHDX/VDI/VMDK）、RAID 0/1/5/6/10/linear 与 MD
 //! - 文件系统解析：ext2/3/4、NTFS、FAT12/16/32、exFAT、XFS、Btrfs、F2FS、HFS+/HFSX、APFS
-//! - 107 种文件类型的特征雕刻（carving）、碎片与视频重组、Office 复合文档检查
+//! - 203 种文件类型的特征雕刻（carving）、碎片与视频重组、Office 复合文档检查
 //! - .jiyi 会话流、结构化报告、镜像制作与容错读取、SMART 洞察
 //!
 //! 该 crate 不依赖任何图形界面库。桌面界面（`jiyi-ui`）与命令行（`jiyi-cli`）

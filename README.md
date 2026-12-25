@@ -26,7 +26,7 @@
   <img src="https://img.shields.io/badge/实现-Rust-yellow" alt="实现语言">
 </p>
 
-> ⚠️ **当前版本为测试版 `0.1.0-Beta-1`**。项目仍在进一步开发中，相关功能、界面和文件格式可能不断调整、优化或变更，请关注[发布记录](https://github.com/backkomtom/jiyi-recovery/releases)。恢复前请先停止向来源磁盘写入；重要数据请提前备份。
+> ⚠️ **当前版本为测试版 `0.1.0-Beta-2`**。项目仍在进一步开发中，相关功能、界面和文件格式可能不断调整、优化或变更，请关注[发布记录](https://github.com/backkomtom/jiyi-recovery/releases)。恢复前请先停止向来源磁盘写入；重要数据请提前备份。
 
 ---
 
@@ -118,11 +118,11 @@ getconf GNU_LIBC_VERSION
 
 | 处理器架构 | 适用硬件 | 安装包（[全部发布文件](https://github.com/backkomtom/jiyi-recovery/releases)） |
 | --- | --- | --- |
-| `x86_64` / `amd64` | 常见 64 位 x86 处理器 | [**jiyi-recovery_0.1.0.beta1-1_amd64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0-Beta-1/jiyi-recovery_0.1.0.beta1-1_amd64.deb) |
-| `aarch64` / `arm64` | 64 位 ARM 处理器 | [**jiyi-recovery_0.1.0.beta1-1_arm64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0-Beta-1/jiyi-recovery_0.1.0.beta1-1_arm64.deb) |
-| `loongarch64` / `loong64` | LoongArch64 处理器（LP64D ABI v1，glibc ≥ 2.36） | [**jiyi-recovery_0.1.0.beta1-1_loong64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0-Beta-1/jiyi-recovery_0.1.0.beta1-1_loong64.deb) |
-| `mips64el` | MIPS64r2 小端（N64） | [**jiyi-recovery_0.1.0.beta1-1_mips64el.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0-Beta-1/jiyi-recovery_0.1.0.beta1-1_mips64el.deb) |
-| `mips64` | MIPS64r2 大端（N64） | [**jiyi-recovery_0.1.0.beta1-1_mips64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0-Beta-1/jiyi-recovery_0.1.0.beta1-1_mips64.deb) |
+| `x86_64` / `amd64` | 常见 64 位 x86 处理器 | [**jiyi-recovery_0.1.0.beta2-1_amd64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0-Beta-2/jiyi-recovery_0.1.0.beta2-1_amd64.deb) |
+| `aarch64` / `arm64` | 64 位 ARM 处理器 | [**jiyi-recovery_0.1.0.beta2-1_arm64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0-Beta-2/jiyi-recovery_0.1.0.beta2-1_arm64.deb) |
+| `loongarch64` / `loong64` | LoongArch64 处理器（LP64D ABI v1，glibc ≥ 2.36） | [**jiyi-recovery_0.1.0.beta2-1_loong64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0-Beta-2/jiyi-recovery_0.1.0.beta2-1_loong64.deb) |
+| `mips64el` | MIPS64r2 小端（N64） | [**jiyi-recovery_0.1.0.beta2-1_mips64el.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0-Beta-2/jiyi-recovery_0.1.0.beta2-1_mips64el.deb) |
+| `mips64` | MIPS64r2 大端（N64） | [**jiyi-recovery_0.1.0.beta2-1_mips64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0-Beta-2/jiyi-recovery_0.1.0.beta2-1_mips64.deb) |
 
 > LoongArch64 旧 ABI、MIPS N32 和 MIPS Release 6 需要各自匹配的构建环境；使用 `loongarch64` 作为包架构名的系统还需核对加载器和 ABI。
 
@@ -130,7 +130,7 @@ getconf GNU_LIBC_VERSION
 
 ```bash
 arch=$(dpkg --print-architecture)
-deb="jiyi-recovery_0.1.0.beta1-1_$arch.deb"
+deb="jiyi-recovery_0.1.0.beta2-1_$arch.deb"
 
 # 建议与 SHA256SUMS 放在同一目录后先校验
 sha256sum --check --ignore-missing SHA256SUMS
@@ -148,7 +148,7 @@ jiyi-recover accept-license        # 阅读用户协议与隐私政策
 ```
 
 > **安装提示**：
-> * 文件名中的版本使用 `.`（如 `0.1.0.beta1-1`），包内 `Version` 字段为 `0.1.0~beta1-1`，这是正常的；
+> * 文件名中的版本使用 `.`（如 `0.1.0.beta2-1`），包内 `Version` 字段为 `0.1.0~beta2-1`，这是正常的；
 > * 如果图形安装器提示“安装包损坏”，请先核对 `ls -l` 文件大小和 `sha256sum`；确认文件完整后，使用终端 `sudo apt install ./文件名.deb` 安装。部分系统提示 `_apt` 无法访问桌面文件属于常见警告，不影响安装；
 > * 若系统安全中心拦截未签名应用，请在测试机中按系统提示开启开发者模式或允许可信来源后再安装；
 > * 使用普通桌面账户启动，访问受限设备时由系统弹窗单独授权；
@@ -159,8 +159,8 @@ jiyi-recover accept-license        # 阅读用户协议与隐私政策
 便携包无需安装，解压即可运行；完整说明（内存工作区、启动方式、与安装版的差异和使用限制）见 [Live 便携模式](#live-便携模式内存运行)。
 
 ```bash
-# 从 Releases 页面下载对应架构的 jiyi-live_0.1.0-Beta-1_<arch>.tar.gz
-tar -xzf jiyi-live_0.1.0-Beta-1_*.tar.gz
+# 从 Releases 页面下载对应架构的 jiyi-live_0.1.0-Beta-2_<arch>.tar.gz
+tar -xzf jiyi-live_0.1.0-Beta-2_*.tar.gz
 ./jiyi-live/start.sh
 ```
 
@@ -174,7 +174,7 @@ tar -xzf jiyi-live_0.1.0-Beta-1_*.tar.gz
 
 ### 启动方式
 
-- **便携包**：下载与架构匹配的 `jiyi-live_0.1.0-Beta-1_<arch>.tar.gz`，解压到允许执行程序的文件系统后运行 `./jiyi-live/start.sh`。启动脚本根据处理器和字节序自动选择 `engines/` 中的对应程序，并自动附加 `--live`。
+- **便携包**：下载与架构匹配的 `jiyi-live_0.1.0-Beta-2_<arch>.tar.gz`，解压到允许执行程序的文件系统后运行 `./jiyi-live/start.sh`。启动脚本根据处理器和字节序自动选择 `engines/` 中的对应程序，并自动附加 `--live`。
 - **安装版进入 Live 模式**：运行 `jiyi-recovery --live`；也可以使用命令行 `jiyi-recover --live --agree ...`。
 - **命令行操作**：`./jiyi-live/start.sh --cli --agree self-test`；Live 模式每次操作都需传入 `--live --agree`（便携启动脚本已自动添加 `--live`）。
 - 精简系统缺少 `lsblk` 时，程序会从 `/sys/block` 和 `/proc` 读取设备与挂载信息；便携版通过系统 GIO 和 UDisks2 只读访问受限块设备，安装版则通过 PolicyKit 只读助手授权。
@@ -252,6 +252,12 @@ tar -xzf jiyi-live_0.1.0-Beta-1_*.tar.gz
 - 容错镜像请连同 `rescue.map.json` 一起保管。校验值用于发现意外损坏，来源真实性需自行确认；
 - 仅当映射总长、已确认进度与文件实际长度一致时，才可直接打开 `rescue.img.partial` 扫描；只复制了部分数据时，请用原来源和 `--resume-map` 续作；
 - 本软件只进行本地只读恢复和导出，不执行写入修复、分区重建或解锁操作。
+
+### 文件类型、原名和重叠候选
+
+- 深扫可按 203 个扩展名筛选。新增类型包括 SXW、SXC、SXI、IDML、Sketch、GraphML、QGZ、MusicXML、MXL、MSCZ、NPY、NPZ、TTF、OTF、WOFF、WOFF2、DDS 和 JPEG 2000。运行 `jiyi-recover formats` 可查看完整清单。快扫依赖目录和数据区记录，可以找回清单之外的文件。格式识别依据容器、文件头或结构边界，各格式的预览和结构检查能力不同。
+- ext 系列、XFS、Btrfs 和 F2FS 的目录名逐段按 UTF-8、GB18030 的顺序解码。无法解码的字节以 `%XX` 显示。会话和清单在 `raw_names` 中按显示路径记录非 UTF-8 路径的十六进制原始字节。`recover` 可加 `--name-encoding auto|utf-8|gb18030|hex` 重新解释这些名称，`hex` 将非 ASCII 字节转义。旧版会话中已经丢失的名称字节需要重新扫描来源才能获取。
+- 同一批次内，任意两个候选只要共用部分物理数据区，等级最高为 C。`overlap_with` 给出一个直接重叠的候选编号，`conflict_group` 把直接或间接相连的候选归组。组内可能包含多个互不重叠的片段。`--all` 会保留所有候选，单独导出时也会标出与未选候选的冲突。请对照报告和原件线索复核。`verify` 的 `verified` 计数表示副本与导出时摘要一致，`conflicts` 是清单中标记的重叠副本数。内容是否已在删除后被覆盖仍需确认。
 
 ## 命令行用法
 

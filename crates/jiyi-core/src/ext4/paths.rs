@@ -3,7 +3,7 @@ use super::*;
 #[derive(Clone)]
 struct Link {
     parent: usize,
-    name: String,
+    name: Vec<u8>,
     seq: Option<Tx>,
     direct: bool,
     active: bool,
@@ -39,6 +39,7 @@ pub(super) struct DirectoryIndex {
 
 pub(super) struct PathInfo {
     pub path: String,
+    pub raw_names: BTreeMap<String, String>,
     pub state: &'static str,
     pub proof: String,
     pub alternates: Vec<String>,
@@ -59,6 +60,9 @@ impl PathInfo {
         let Some(path) = trash.get(&key) else {
             return false;
         };
+        if self.raw_names.contains_key(&self.path) && self.alternates.len() < 16 {
+            self.alternates.push(self.path.clone());
+        }
         self.path = if tail.is_empty() {
             path.clone()
         } else {
@@ -203,7 +207,7 @@ impl DirectoryIndex {
             let active = fs.live(id)?;
             let item = Link {
                 parent,
-                name: String::from_utf8_lossy(raw).into_owned(),
+                name: raw.to_vec(),
                 seq,
                 direct,
                 active,
@@ -324,6 +328,7 @@ impl DirectoryIndex {
             state: "unknown",
             proof: String::new(),
             alternates: vec![],
+            raw_names: BTreeMap::new(),
         };
         let links = self.links.get(&id).map_or(&[][..], Vec::as_slice);
         let tx = required.or_else(|| links.first().and_then(|l| l.seq));
@@ -343,7 +348,7 @@ impl DirectoryIndex {
     }
 
     fn trace(&self, id: usize, link: &Link, tx: Option<Tx>, info: &mut PathInfo) {
-        let mut parts = vec![link.name.as_str()];
+        let mut parts = vec![link.name.as_slice()];
         let mut at = link.parent;
         let mut seen = HashSet::from([id]);
         let mut historical = false;
@@ -380,13 +385,18 @@ impl DirectoryIndex {
             at = next.parent;
         }
         parts.reverse();
-        let path = parts.join("/");
+        let raw = parts.join(&b'/');
+        let path = formats::display_path(&raw, formats::NameEncoding::Auto);
         if path.len() > 4096 {
             return;
         }
         let complete = at == 2;
         if info.state == "unknown" || (complete && info.state != "full") {
             info.alternates.clear();
+            info.raw_names.clear();
+            if raw != path.as_bytes() {
+                info.raw_names.insert(path.clone(), formats::raw_hex(&raw));
+            }
             info.path = path;
             info.state = if complete { "full" } else { "partial" };
             info.proof = if let Some(seq) = link.seq {
@@ -410,6 +420,9 @@ impl DirectoryIndex {
             && info.alternates.len() < 16
             && !info.alternates.contains(&path)
         {
+            if raw != path.as_bytes() {
+                info.raw_names.insert(path.clone(), formats::raw_hex(&raw));
+            }
             info.alternates.push(path);
         }
     }
@@ -422,7 +435,7 @@ impl DirectoryIndex {
         let mut found = HashMap::new();
         let mut roots = HashSet::new();
         for (&id, links) in &self.links {
-            if links[0].name == "backup"
+            if links[0].name == b"backup"
                 && links[0].direct
                 && links[0].seq.is_none()
                 && links[0].active
@@ -441,7 +454,7 @@ impl DirectoryIndex {
         }
         for (&id, links) in &self.links {
             let file = &links[0];
-            if !file.active || !file.direct || file.seq.is_some() || file.name.starts_with("~$") {
+            if !file.active || !file.direct || file.seq.is_some() || file.name.starts_with(b"~$") {
                 continue;
             }
             let mut parent = file.parent;
@@ -506,7 +519,7 @@ impl DirectoryIndex {
     ) -> Result<Trash> {
         let mut mappings = Trash::new();
         for (&id, links) in &self.links {
-            if !links.iter().any(|l| l.name.ends_with(".trashinfo")) {
+            if !links.iter().any(|l| l.name.ends_with(b".trashinfo")) {
                 continue;
             }
             let info = self.resolve(id);
@@ -547,7 +560,7 @@ impl DirectoryIndex {
         // specific trash entry (including a trashed parent folder) is known.
         let mut dirs = HashSet::new();
         for (&id, links) in &self.links {
-            if links.iter().any(|l| l.name == "files")
+            if links.iter().any(|l| l.name == b"files")
                 && trash_entry(&format!("{}/x", self.resolve(id).path), "files").is_some()
             {
                 dirs.insert(id);

@@ -134,6 +134,7 @@ fn session_import_rejects_oversized_names_and_inconsistent_checkpoint() {
         let mut text = format!("{meta}\n");
         for i in 0..3 {
             let mut row = entry.clone();
+            row["id"] = Value::from(i + 1);
             row["alternates"] = serde_json::json!(vec!["a".repeat(4096); n]);
             row["ranges"][0][0] = Value::from(512 + i * 128);
             text.push_str(&format!("{row}\n"));
@@ -658,4 +659,107 @@ fn volume_search_crosses_window_and_rejects_unconfirmed_boot_sector() {
     assert!(d
         .call(&["partitions", "disk.img", "--range", "0:4MiB"], true)
         .is_empty());
+}
+
+#[test]
+fn fragmented_conflicts_survive_selection_export_and_verification() {
+    let d = Case::new();
+    d.scan();
+    let original = fs::read_to_string(d.file("case.jiyi")).unwrap();
+    let header = original.lines().next().unwrap();
+    let mut text = format!("{header}\n");
+    for (id, ranges) in [
+        (1, vec![(800, 64), (512, 64)]),
+        (2, vec![(540, 12)]),
+        (3, vec![(820, 80)]),
+        (4, vec![(900, 4)]),
+    ] {
+        let row = serde_json::json!({"id":id,"name":format!("f{id}.bin"),"ranges":ranges,
+            "mode":"quick","grade":if id==2 {"D"}else{"B"},"time":0,"why":"inode"});
+        text.push_str(&format!("{row}\n"));
+    }
+    fs::write(d.file("overlap.jiyi"), seal_session(text, 4)).unwrap();
+    let rows = d.call(&["list", "disk.img", "-s", "overlap.jiyi"], true);
+    for row in &rows[..3] {
+        assert_eq!(row["conflict_group"], 1);
+        assert!(row["why"].as_str().unwrap().contains("共用数据块"));
+    }
+    assert_eq!(rows[0]["grade"], "C");
+    assert_eq!(rows[1]["grade"], "D");
+    assert_eq!(rows[2]["overlap_with"], 1);
+    assert_eq!(rows[3]["grade"], "B");
+    let result = d.call(
+        &[
+            "recover",
+            "disk.img",
+            "-s",
+            "overlap.jiyi",
+            "-o",
+            ".",
+            "--ids",
+            "2",
+        ],
+        true,
+    );
+    let root = Path::new(result[0]["directory"].as_str().unwrap());
+    let manifest = root.join("manifest.json");
+    let data: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    assert_eq!(data["warnings"], 1);
+    assert_eq!(data["results"][0]["overlap_with"], 1);
+    let page = fs::read_to_string(root.join("report.html")).unwrap();
+    assert!(page.contains("冲突组 1") && page.contains("#1 #2 #3"));
+    let verified = d.call(&["verify", manifest.to_str().unwrap()], true);
+    assert_eq!(verified[0]["conflicts"], 1);
+}
+
+#[test]
+fn session_rejects_duplicate_ids_and_unsafe_names_before_export() {
+    let d = Case::new();
+    d.scan();
+    let data = fs::read_to_string(d.file("case.jiyi")).unwrap();
+    let mut lines = data.lines();
+    let header = lines.next().unwrap();
+    let row = lines.next().unwrap();
+    for (id, name, alt) in [
+        (1, "doc.txt", "old"),
+        (2, "../../etc/passwd", "old"),
+        (2, "/tmp/evil", "old"),
+        (2, "ok", "a/../b"),
+        (2, r"..\temp\evil", "old"),
+    ] {
+        let other = serde_json::json!({"id":id,"name":name,"alternates":[alt],"ranges":[[200,8]],"mode":"quick","grade":"B","why":"test","time":0});
+        fs::write(
+            d.file("bad.jiyi"),
+            seal_session(format!("{header}\n{row}\n{other}\n"), 2),
+        )
+        .unwrap();
+        d.call(&["list", "disk.img", "-s", "bad.jiyi"], false);
+    }
+}
+
+#[test]
+fn targeted_deep_scan_uses_structural_bounds_for_new_types() {
+    let d = Case::new();
+    let xml = b"<?xml version=\"1.0\"?><graphml><graph/></graphml>";
+    let rss = b"<rss><channel><title>test</title></channel></rss>";
+    let pal = b"RIFF\x14\0\0\0PAL data\x08\0\0\0\0\x03\x01\0\x44\x22\x11\0";
+    let mut img = [xml.as_slice(), rss, pal, b"<graphml>truncated"].concat();
+    img.resize(4096, 0x41);
+    img.extend_from_slice(&pal[..24]);
+    fs::write(d.file("forms.img"), img).unwrap();
+    let hits = d.call(
+        &[
+            "scan",
+            "forms.img",
+            "--mode",
+            "deep",
+            "--types",
+            "graphml,pal",
+        ],
+        true,
+    );
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0]["size"], xml.len());
+    assert_eq!(hits[1]["ext"], "pal");
+    assert_eq!(hits[1]["size"], pal.len());
 }

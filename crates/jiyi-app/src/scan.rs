@@ -57,6 +57,12 @@ pub struct Hit {
     #[serde(default)]
     pub id: usize,
     pub name: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub raw_names: BTreeMap<String, String>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub conflict_group: Option<usize>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub overlap_with: Option<usize>,
     #[serde(default)]
     pub ext: String,
     #[serde(default)]
@@ -87,7 +93,38 @@ pub struct Hit {
     #[serde(skip)]
     pub backup: Option<wps::Backup>,
 }
+fn raw_path(hex: &str) -> Result<Vec<u8>> {
+    if hex.is_empty()
+        || hex.len() > 2 * 16384
+        || !hex.len().is_multiple_of(2)
+        || !hex.as_bytes().iter().all(u8::is_ascii_hexdigit)
+    {
+        return Err("原始文件名长度或编码无效".into());
+    }
+    let raw = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    if raw.contains(&0)
+        || raw
+            .split(|&b| b == b'/')
+            .any(|s| matches!(s, b"" | b"." | b".."))
+    {
+        return Err("原始文件名含无效路径".into());
+    }
+    Ok(raw)
+}
 impl Hit {
+    pub(crate) fn export_name(&self, encoding: formats::NameEncoding) -> Result<String> {
+        match self.raw_names.get(&self.name) {
+            Some(hex) => Ok(formats::display_path(&raw_path(hex)?, encoding)),
+            None => Ok(self.name.clone()),
+        }
+    }
+    pub(crate) fn retain_names(&mut self) {
+        self.raw_names
+            .retain(|name, _| *name == self.name || self.alternates.contains(name));
+    }
     pub(crate) fn lookup_target(&self, v: Volume) -> Option<(u64, u64)> {
         let &[(p, n)] = self.ranges.as_slice() else {
             return None;
@@ -102,8 +139,14 @@ impl Hit {
         }
     }
     pub fn cost(&self) -> u64 {
-        (576 + self.encoded.len() * std::mem::size_of::<codec::Part>()
-            + self.ranges.len() * 48
+        // Include scratch storage for the interval sweep and conflict text.
+        (768 + self
+            .raw_names
+            .iter()
+            .map(|(k, v)| 96 + k.len() + v.len())
+            .sum::<usize>()
+            + self.encoded.len() * std::mem::size_of::<codec::Part>()
+            + self.ranges.len() * 72
             + self.why.len()
             + self.name.len()
             + self.alternates.iter().map(|s| s.len() + 32).sum::<usize>()
@@ -124,6 +167,18 @@ impl Hit {
         Ok(())
     }
     pub fn valid(&mut self, src: &Source, import: bool) -> Result<bool> {
+        if import {
+            for path in std::iter::once(&self.name).chain(&self.alternates) {
+                let bytes = path.as_bytes();
+                if path
+                    .split(['/', '\\'])
+                    .any(|part| matches!(part, ".." | "." | ""))
+                    || bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+                {
+                    return Err("会话包含绝对路径、路径穿越或无效相对路径".into());
+                }
+            }
+        }
         self.why = clean(&self.why);
         if self.ranges.is_empty()
             || self.ranges.len() > 16385
@@ -146,6 +201,22 @@ impl Hit {
             || self.cost() > MAX_CANDIDATE_COST
         {
             return Err("候选记录无效".into());
+        }
+        if self.raw_names.len() > 17 {
+            return Err("原始文件名数量超限".into());
+        }
+        for (name, hex) in &self.raw_names {
+            if name != &self.name && !self.alternates.contains(name)
+                || clean(&formats::display_path(&raw_path(hex)?, Default::default())) != clean(name)
+            {
+                return Err("原始文件名与显示路径不符".into());
+            }
+        }
+        if !self.raw_names.is_empty() {
+            self.raw_names = std::mem::take(&mut self.raw_names)
+                .into_iter()
+                .map(|(k, v)| (clean(&k), v))
+                .collect();
         }
         let mut ordered = self.ranges.clone();
         ordered.sort_unstable();
@@ -326,6 +397,62 @@ pub struct Index {
     stale_replaced: usize,
 }
 impl Index {
+    // The active interval with the furthest end witnesses every overlap
+    // at the next start. Union the owners, not the intervals: one fragmented
+    // file can connect otherwise disjoint clusters. Never enumerate all pairs.
+    fn mark_conflicts(&mut self) {
+        fn root(parents: &mut [usize], mut i: usize) -> usize {
+            while parents[i] != i {
+                parents[i] = parents[parents[i]];
+                i = parents[i];
+            }
+            i
+        }
+        let mut spans = Vec::with_capacity(self.spans);
+        for (i, h) in self.rows.iter_mut().enumerate() {
+            if h.backup.is_none() {
+                h.conflict_group = None;
+                h.overlap_with = None;
+                spans.extend(h.ranges.iter().map(|&(start, len)| (start, start + len, i)));
+            }
+        }
+        spans.sort_unstable();
+        let mut parents: Vec<_> = (0..self.rows.len()).collect();
+        let (mut end, mut owner) = (0, 0usize);
+        for (start, next, i) in spans {
+            if start < end && owner != i {
+                self.rows[i].overlap_with.get_or_insert(owner + 1);
+                self.rows[owner].overlap_with.get_or_insert(i + 1);
+                let a = root(&mut parents, owner);
+                let b = root(&mut parents, i);
+                parents[a.max(b)] = a.min(b);
+            }
+            if next > end {
+                end = next;
+                owner = i;
+            }
+        }
+        for (i, h) in self.rows.iter_mut().enumerate() {
+            let Some(peer) = h.overlap_with else { continue };
+            h.conflict_group = Some(root(&mut parents, i) + 1);
+            if h.grade.as_str() < "C" {
+                h.grade = "C".into();
+            }
+            let old_len = h.why.len();
+            let prefix = format!("数据区重叠：与 #{peer} 共用数据块，原内容可能已被覆盖 · ");
+            let reason = h
+                .why
+                .strip_prefix("数据区重叠：")
+                .and_then(|s| s.split_once(" · "))
+                .map_or(h.why.as_str(), |(_, rest)| rest);
+            h.why = format!(
+                "{prefix}{}",
+                &reason[..reason.floor_char_boundary(8192 - prefix.len())]
+            );
+            self.reasons = self.reasons.saturating_sub(old_len) + h.why.len();
+            self.used = self.used.saturating_sub(old_len as u64) + h.why.len() as u64;
+        }
+    }
     fn refresh_budget(&mut self, import: bool) {
         let free = available();
         self.memory_low = free.is_some_and(|n| n < 64 * MIB);
@@ -430,6 +557,14 @@ impl Index {
                 r.0 = r.0.checked_add(v.base).ok_or("分区偏移越界")?
             }
             if h.path_state != "unknown" {
+                if !h.raw_names.is_empty() {
+                    let prefix = formats::raw_hex(format!("{label}/").as_bytes());
+                    h.raw_names = h
+                        .raw_names
+                        .into_iter()
+                        .map(|(name, raw)| (format!("{label}/{name}"), format!("{prefix}{raw}")))
+                        .collect();
+                }
                 for name in std::iter::once(&mut h.name).chain(h.alternates.iter_mut()) {
                     *name = format!("{label}/{name}")
                 }
@@ -511,6 +646,7 @@ impl Index {
                     merged.assessment.clear();
                     merged.assessment_detail.clear();
                 }
+                merged.raw_names.extend(h.raw_names);
                 merged.alternates.clear();
                 for s in [&old.name, &h.name]
                     .into_iter()
@@ -542,6 +678,7 @@ impl Index {
             } else {
                 return Ok(());
             }
+            merged.retain_names();
             self.reserve(Some(&old), &merged, false)?;
             self.rows[index] = merged;
             return Ok(());
@@ -982,6 +1119,7 @@ impl Session {
         self.mode = field(&meta, "mode").into();
         self.src.was_writable |= meta["was_writable"] == true || meta["opened_writable"] == true;
         self.src.drift |= meta["live_changes"] == true;
+        index.mark_conflicts();
         self.index = index;
         self.notice.clear();
         if truncated {
@@ -1174,7 +1312,9 @@ impl Session {
         Ok((limited, cursor))
     }
     pub fn names(&mut self, manual: bool) -> Result<()> {
-        self.names_observed(manual, None)
+        let result = self.names_observed(manual, None);
+        self.index.mark_conflicts();
+        result
     }
     fn names_observed(
         &mut self,
@@ -1261,6 +1401,16 @@ impl Session {
         self.observed(mode, restart, None).map(|_| ())
     }
     pub(crate) fn observed(
+        &mut self,
+        mode: &str,
+        restart: bool,
+        observer: Option<&mut live::Observer>,
+    ) -> Result<ScanOutcome> {
+        let result = self.scan_inner(mode, restart, observer);
+        self.index.mark_conflicts();
+        result
+    }
+    fn scan_inner(
         &mut self,
         mode: &str,
         restart: bool,
@@ -1406,12 +1556,13 @@ impl Session {
             Ok(result)
         });
         self.points = points;
+        self.index.mark_conflicts();
         result?;
         self.src.verify()?;
         if self.index.rows.len() == old {
             return Ok(());
         }
-        match self.names(false) {
+        match self.names_observed(false, None) {
             Err(error) if distinguish_lookup_error => {
                 self.src.check()?;
                 Err(Box::new(ReviewLookupError(error)))
@@ -1439,14 +1590,16 @@ impl Session {
         COUNT.store(self.index.rows.len() as u64, Relaxed);
         TOTAL.store(self.src.size, Relaxed);
         POSITION.store(start, Relaxed);
-        self.execute_observed(
+        let result = self.execute_observed(
             "fragments",
             self.whole(),
             start,
             None,
             None,
             &mut ScanStage::Main,
-        )?;
+        );
+        self.index.mark_conflicts();
+        result?;
         self.src.check()?;
         let p = self.points.get_mut("deep").unwrap();
         p.fragment_position = None;
@@ -1501,6 +1654,15 @@ impl Session {
     }
     pub fn notes(&self) -> String {
         let mut lines = vec![self.src.warning().to_string(), self.notice.clone()];
+        let conflicts = self
+            .index
+            .rows
+            .iter()
+            .filter(|h| h.conflict_group.is_some())
+            .count();
+        if conflicts > 0 {
+            lines.push(format!("{conflicts} 项候选共用数据区，原内容可能已被覆盖。摘要仅用于核对副本，请逐项预览。"));
+        }
         if self.index.stale_replaced != 0 {
             lines.push(format!(
                 "{} 项候选的来源抽样已变化，已更新记录并清除原勾选，请重新预览确认。",
@@ -1562,7 +1724,7 @@ mod tests {
             chosen: 0,
             assessment: String::new(),
             assessment_detail: String::new(),
-            backup: None,
+            ..Default::default()
         }
     }
 

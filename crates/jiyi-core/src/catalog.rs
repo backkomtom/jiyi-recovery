@@ -24,7 +24,7 @@ pub struct Catalog<'a> {
     fs: &'static str,
     action: &'a str,
     targets: &'a HashMap<usize, usize>,
-    links: HashMap<u64, (u64, String, bool)>,
+    links: HashMap<u64, (u64, Vec<u8>, bool)>,
     cost: usize,
     count: usize,
     #[cfg(test)]
@@ -71,10 +71,7 @@ impl<'a> Catalog<'a> {
         if self.cost > 96 * MIB {
             return Err("目录索引超出预算，请缩小范围".into());
         }
-        self.links.insert(
-            id,
-            (parent, String::from_utf8_lossy(raw).into_owned(), current),
-        );
+        self.links.insert(id, (parent, raw.to_vec(), current));
         Ok(())
     }
     /// Residual forks may corroborate a deep candidate, never infer a size.
@@ -82,8 +79,14 @@ impl<'a> Catalog<'a> {
         self.targets.get(&at).copied()
     }
     #[cfg(test)]
-    pub(crate) fn link_of(&self, id: u64) -> Option<&(u64, String, bool)> {
-        self.links.get(&id)
+    pub(crate) fn link_of(&self, id: u64) -> Option<(u64, String, bool)> {
+        self.links.get(&id).map(|(parent, raw, live)| {
+            (
+                *parent,
+                formats::display_path(raw, Default::default()),
+                *live,
+            )
+        })
     }
     pub fn emit(&mut self, id: u64, time: u64, current: bool, runs: Runs, why: &str) -> Result<()> {
         self.encoded(id, time, current, runs, why, &[])
@@ -132,16 +135,17 @@ impl<'a> Catalog<'a> {
                 break;
             }
             len += name.len() + 1;
-            names.push(name.as_str());
+            names.push(name.as_slice());
             seen.push(parent);
             parent = *up
         }
+        names.reverse();
+        let raw = names.join(&b'/');
         let (name, state) = if names.is_empty() {
             (format!("inode_{id}.bin"), "unknown")
         } else {
-            names.reverse();
             (
-                names.join("/"),
+                formats::display_path(&raw, Default::default()),
                 if parent == self.root {
                     "full"
                 } else {
@@ -164,6 +168,9 @@ impl<'a> Catalog<'a> {
             "grade":if current && state=="full" {"B"} else {"C"},
             "why":format!("{} · {origin} · {why}", self.fs)
         });
+        if !raw.is_empty() && raw != name.as_bytes() {
+            row["raw_names"] = json!({(name): formats::raw_hex(&raw)});
+        }
         if !parts.is_empty() {
             row["encoded"] = json!(parts)
         }

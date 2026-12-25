@@ -1,4 +1,4 @@
-.TH JIYI-RECOVER 1 "2026-12-25" "辑佚数据恢复 0.1.0-Beta-1"
+.TH JIYI-RECOVER 1 "2026-12-26" "辑佚数据恢复 0.1.0-Beta-2"
 .SH NAME
 jiyi-recover \- read-only file recovery and imaging
 .SH SYNOPSIS
@@ -90,6 +90,17 @@ Deep and free scans accept \-\-types with comma-separated extensions,
 KiB/MiB/GiB/TiB), and \-\-align 0, 512 or 4096.
 The default searches every byte. Changing the selection restarts that mode
 and retains previously collected results.
+.SH FILE NAMES AND OVERLAPS
+For non-UTF-8 directory names, recover accepts
+\-\-name\-encoding auto|utf\-8|gb18030|hex.
+Automatic decoding tries UTF-8 then GB18030 per component.
+Hex mode escapes non-ASCII bytes as %XX. Sessions retain the original bytes
+in raw_names. Candidate IDs in a session follow record order starting at 1.
+.PP
+Candidates sharing storage in a batch are grouped and graded C or D.
+The report includes conflicts with unselected candidates. Verification
+compares exported copies with their recorded hashes. Check the original
+content separately when blocks may have been reused.
 .SH LARGE SOURCES
 Deep and free-space scans use 64-bit offsets. Dense or damaged signatures
 may receive limited additional probing. The scan continues and the report

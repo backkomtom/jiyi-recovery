@@ -231,13 +231,31 @@ pub(super) fn archive(
 pub(super) fn family(ext: &str) -> &str {
     match ext {
         "docm" | "dotx" | "dotm" | "doc" | "wps" | "wpt" => "docx",
-        "xlsm" | "xltx" | "xltm" | "xls" | "et" | "ett" => "xlsx",
-        "pptm" | "ppsx" | "ppsm" | "potx" | "potm" | "ppt" | "dps" | "dpt" => "pptx",
+        "xlam" | "xlsm" | "xltx" | "xltm" | "xls" | "et" | "ett" => "xlsx",
+        "ppam" | "pptm" | "ppsx" | "ppsm" | "potx" | "potm" | "ppt" | "dps" | "dpt" => "pptx",
         "uot" | "uos" | "uop" => "uof",
         other => other,
     }
 }
 
+fn movie_type(ext: &str) -> bool {
+    matches!(
+        ext,
+        "mov"
+            | "mp4"
+            | "m4v"
+            | "3gp"
+            | "3g2"
+            | "m4a"
+            | "m4b"
+            | "m4r"
+            | "m4p"
+            | "f4v"
+            | "f4a"
+            | "f4b"
+            | "mj2"
+    )
+}
 fn movie(data: &[u8], exported: bool) -> Verdict {
     let mut rest = data;
     let mut index = false;
@@ -302,7 +320,12 @@ pub(super) fn assess(data: &[u8], ext: &str) -> Verdict {
     }
     match ext {
         "png" => png(data, &mut (64 * MIB)),
-        "mov" | "mp4" | "m4v" | "3gp" | "m4a" => movie(data, false),
+        _ if movie_type(ext) => movie(data, false),
+        _ if formats::xml_type(ext) && data.len() > 8 * MIB => LIMIT,
+        _ if formats::xml_type(ext) && carve::xml_matches(data, ext) => {
+            ("ok", "XML 根元素和文档边界吻合")
+        }
+        _ if formats::xml_type(ext) => ("review", "未确认 XML 类型或文档边界，请核对副本"),
         "jpg" | "jpeg" if data.starts_with(b"\xff\xd8\xff") && data.ends_with(b"\xff\xd9") => {
             ("limited", "JPEG 首尾通过，图像内容待核对")
         }
@@ -405,7 +428,7 @@ pub fn inspect(ext: &str) -> Result<()> {
     let file = unsafe { File::from_raw_fd(0) };
     let meta = file.metadata()?;
     let size = meta.len() as usize;
-    let is_movie = matches!(ext, "mp4" | "mov" | "m4v" | "m4a" | "3gp");
+    let is_movie = movie_type(ext);
     let result = if meta.is_file() && size > 64 * MIB {
         match ext {
             "png" => large_png(&file, size)?,

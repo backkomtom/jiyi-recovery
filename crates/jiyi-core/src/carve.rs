@@ -16,9 +16,14 @@ fn hit(kind: &str, n: usize, why: &str) -> Option<Hit> {
         why: why.into(),
     })
 }
+mod binary;
 mod extra;
 mod packages;
 mod structured;
+
+pub(super) fn xml_matches(data: &[u8], ext: &str) -> bool {
+    structured::xml(data).is_some_and(|h| h.kind == ext && data[h.n..].trim_ascii().is_empty())
+}
 
 const MAX_ZIP: usize = 128 * MIB;
 const READ_BUDGET: usize = 320 * MIB;
@@ -138,7 +143,7 @@ fn riff(src: &Probe, p: usize, max: usize, h: &[u8]) -> Option<Hit> {
         return None;
     }
     let mut pos = 12;
-    let mut audio = false;
+    let mut header_seen = false;
     let mut kind = None;
     for _ in 0..4096 {
         if pos == size {
@@ -153,8 +158,30 @@ fn riff(src: &Probe, p: usize, max: usize, h: &[u8]) -> Option<Hit> {
             return None;
         }
         match (&h[8..12], &header[..4]) {
-            (b"WAVE", b"fmt ") if len >= 16 => audio = true,
-            (b"WAVE", b"data") if audio && len > 0 => kind = Some("wav"),
+            (b"ACON", b"anih") if len == 36 => header_seen = true,
+            (b"ACON", b"LIST")
+                if header_seen && len >= 4 && src.read(p + pos + 8, 4).ok()? == b"fram" =>
+            {
+                kind = Some("ani")
+            }
+            (b"RMID", b"data") if len >= 14 && src.read(p + pos + 8, 4).ok()? == b"MThd" => {
+                kind = Some("rmi")
+            }
+            (b"PAL ", b"data") if len >= 8 => {
+                let prefix = src.read(p + pos + 8, 4).ok()?;
+                if u16le(&prefix, 0) == 0x300 && 4 + 4 * u16le(&prefix, 2) == len {
+                    kind = Some("pal");
+                }
+            }
+            (b"sfbk", b"LIST") if len >= 4 && src.read(p + pos + 8, 4).ok()? == b"pdta" => {
+                kind = Some("sf2")
+            }
+            (b"DLS ", b"colh") if len == 4 => kind = Some("dls"),
+            (form, b"LIST") if form.starts_with(b"CDR") && len >= 4 => kind = Some("cdr"),
+            (b"QLCM", b"fmt ") if len >= 16 => header_seen = true,
+            (b"QLCM", b"data") if header_seen && len > 0 => kind = Some("qcp"),
+            (b"WAVE", b"fmt ") if len >= 16 => header_seen = true,
+            (b"WAVE", b"data") if header_seen && len > 0 => kind = Some("wav"),
             (b"AVI ", b"LIST") if len >= 4 && src.read(p + pos + 8, 4).ok()? == b"hdrl" => {
                 kind = Some("avi")
             }
@@ -271,6 +298,23 @@ pub(super) fn zip(b: &[u8]) -> Option<Hit> {
                     b"application/vnd.oasis.opendocument.text-template" => "ott",
                     b"application/vnd.oasis.opendocument.spreadsheet-template" => "ots",
                     b"application/vnd.oasis.opendocument.presentation-template" => "otp",
+                    b"application/vnd.oasis.opendocument.graphics-template" => "otg",
+                    b"application/vnd.oasis.opendocument.text-master" => "odm",
+                    b"application/vnd.oasis.opendocument.text-web" => "oth",
+                    b"application/vnd.oasis.opendocument.chart" => "odc",
+                    b"application/vnd.oasis.opendocument.image" => "odi",
+                    b"application/vnd.oasis.opendocument.text-master-template" => "otm",
+                    b"application/vnd.sun.xml.writer" => "sxw",
+                    b"application/vnd.sun.xml.calc" => "sxc",
+                    b"application/vnd.sun.xml.impress" => "sxi",
+                    b"application/vnd.sun.xml.draw" => "sxd",
+                    b"application/vnd.sun.xml.writer.global" => "sxg",
+                    b"application/vnd.sun.xml.math" => "sxm",
+                    b"application/vnd.sun.xml.writer.template" => "stw",
+                    b"application/vnd.sun.xml.calc.template" => "stc",
+                    b"application/vnd.sun.xml.impress.template" => "sti",
+                    b"application/vnd.sun.xml.draw.template" => "std",
+                    b"application/vnd.adobe.indesign-idml-package" => "idml",
                     b"application/epub+zip" => "epub",
                     b"image/openraster" => "ora",
                     b"application/x-krita" => "kra",
@@ -409,6 +453,12 @@ fn media(src: &Probe, p: usize, max: usize) -> Option<Hit> {
                     b"M4A " => "m4a",
                     b"M4V " => "m4v",
                     b"M4B " => "m4b",
+                    b"M4P " => "m4p",
+                    b"M4R " => "m4r",
+                    b"F4V " => "f4v",
+                    b"F4A " => "f4a",
+                    b"F4B " => "f4b",
+                    b"mjp2" => "mj2",
                     b"3gp4" | b"3gp5" | b"3gp6" | b"3gp7" => "3gp",
                     b"3g2a" | b"3g2b" => "3g2",
                     b"heic" | b"heix" => "heic",
@@ -618,6 +668,16 @@ fn probe(
                 why: "复合文档分配表残留，目录损坏".into(),
             });
         }
+        b"OTTO"
+        | b"\x00\x01\x00\x00"
+        | b"wOFF"
+        | b"wOF2"
+        | b"AT&TFORM"
+        | b"FWS"
+        | b"\x00\x00\x00\x0cjP  \r\n\x87\n"
+        | b"\x93NUMPY"
+        | b"DDS "
+        | b"FUJIFILMCCD-RAW " => return binary::probe(src, p, max, h, sig),
         b"ftyp" => return media(src, p, max),
         b"\x1a\x45\xdf\xa3" => return extra::matroska(src, p, max, h),
         b"Rar!\x1a\x07" => return extra::rar(src, p, max, h),
@@ -627,7 +687,10 @@ fn probe(
         b"8BPS" => return extra::psd(src, p, max, h),
         b"<svg" if !matches!(h[4], b' ' | b'\n' | b'\r' | b'\t' | b'>') => return None,
         b"<?xml" if !extra::has_svg_root(h) && structured::xml_root(h).is_none() => return None,
-        b"<gpx" | b"<kml" | b"<FictionBook" | b"<plist" if structured::xml_root(h).is_none() => {
+        s if s.starts_with(b"<")
+            && !matches!(s, b"<svg" | b"<?xml" | b"<html" | b"<!DOCTYPE html")
+            && structured::xml_root(h).is_none() =>
+        {
             return None
         }
         b"glTF"
@@ -739,10 +802,13 @@ fn probe(
             &buffer[..]
         };
         let found = match sig {
+            b"\x89MNG\r\n\x1a\n" | b"\x8bJNG\r\n\x1a\n" => binary::network_graphics(b),
             b"qoif" => structured::qoi(b),
             b"<?xml" if extra::has_svg_root(h) => extra::svg(b),
             b"<svg" => extra::svg(b),
-            b"<kml" | b"<gpx" | b"<FictionBook" | b"<plist" | b"<?xml" => structured::xml(b),
+            s if s.starts_with(b"<") && !matches!(s, b"<html" | b"<!DOCTYPE html") => {
+                structured::xml(b)
+            }
             b"BEGIN:VCARD" => extra::record(b, b"END:VCARD", "vcf"),
             b"BEGIN:VCALENDAR" => extra::record(b, b"END:VCALENDAR", "ics"),
             b"\x89PNG\r\n\x1a\n" => png(b),
@@ -806,13 +872,26 @@ fn probe(
                 let mut gz = GzDecoder::new(b);
                 let cap = (64 * MIB).min(src.remaining.get().saturating_add(1));
                 let mut reader = (&mut gz).take(cap as u64);
-                let decoded = io::copy(&mut reader, &mut io::sink());
+                let mut prefix = Vec::new();
+                let decoded = (&mut reader)
+                    .take(512)
+                    .read_to_end(&mut prefix)
+                    .and_then(|_| io::copy(&mut reader, &mut io::sink()));
                 let produced = cap - reader.limit() as usize;
                 if !src.charge(produced) || produced == cap {
                     return None;
                 }
                 if decoded.is_ok() {
-                    hit("gz", size - gz.get_ref().len(), "GZIP 解压与校验通过")
+                    let kind = if prefix.get(257..262) == Some(b"ustar") {
+                        "tgz"
+                    } else if prefix.trim_ascii_start().starts_with(b"<svg")
+                        || extra::has_svg_root(&prefix)
+                    {
+                        "svgz"
+                    } else {
+                        "gz"
+                    };
+                    hit(kind, size - gz.get_ref().len(), "GZIP 解压与校验通过")
                 } else if !gz.get_ref().is_empty() {
                     return None;
                 } else {
@@ -835,10 +914,13 @@ fn probe(
                             .map(|&x| x as usize)
                             .sum::<usize>();
                     if last {
-                        let kind = if b.get(27 + b[26] as usize..35 + b[26] as usize)
-                            == Some(b"OpusHead")
-                        {
+                        let packet = &b[27 + b[26] as usize..];
+                        let kind = if packet.starts_with(b"OpusHead") {
                             "opus"
+                        } else if packet.starts_with(b"Speex   ") {
+                            "spx"
+                        } else if packet.starts_with(b"\x80theora") {
+                            "ogv"
                         } else {
                             "ogg"
                         };
@@ -872,18 +954,7 @@ fn probe(
         if found.is_some() || size == limit {
             return found;
         }
-        if matches!(
-            sig,
-            b"<svg"
-                | b"<?xml"
-                | b"<kml"
-                | b"<gpx"
-                | b"<FictionBook"
-                | b"<plist"
-                | b"BEGIN:VCARD"
-                | b"BEGIN:VCALENDAR"
-        ) && b.contains(&0)
-        {
+        if (sig.starts_with(b"<") || sig.starts_with(b"BEGIN:")) && b.contains(&0) {
             return None;
         }
         size = if size < 65536 {
@@ -949,13 +1020,23 @@ pub fn scan_windows(
         .plain()
         .and_then(|f| f.metadata().ok())
         .is_some_and(|m| m.is_file() && m.blocks().saturating_mul(512) < m.len());
-    let signatures: Vec<_> = formats::SIGNATURES
+    let mut signatures: Vec<_> = formats::SIGNATURES
         .iter()
         .filter(|(_, kinds)| {
             scope.types.is_empty() || kinds.split_whitespace().any(|s| scope.types.contains(s))
         })
         .map(|(sig, _)| *sig)
         .collect();
+    let selected = |ext: &str| scope.types.is_empty() || scope.types.contains(ext);
+    let has_xml = formats::XML_ROOTS.iter().any(|&(_, ext)| selected(ext));
+    if has_xml || selected("svg") {
+        signatures.push(b"<?xml");
+    }
+    for &(prefix, ext) in formats::XML_ROOTS {
+        if selected(ext) {
+            signatures.push(prefix.as_bytes());
+        }
+    }
     let ac = AhoCorasick::new(&signatures)?;
     let stop = review_end.unwrap_or(bound).min(bound);
     let mut last = start;

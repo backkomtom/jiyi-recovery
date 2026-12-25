@@ -447,7 +447,7 @@ mod tests {
             chosen: 0,
             assessment: String::new(),
             assessment_detail: String::new(),
-            backup: None,
+            ..Default::default()
         };
         let rows = vec![
             mk(1, "会议纪要202612200930.docx", 3),

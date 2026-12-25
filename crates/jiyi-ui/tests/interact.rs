@@ -745,18 +745,14 @@ fn full_scan_preview_export_verify_flow() {
     }
     d.settle(8);
     d.snapshot("flow-export-dir-picker");
-    // 文件夹选择器卡片高度较小：主按钮位于右下
-    let picker_btn = (1038.0, 664.0);
-    d.click(picker_btn.0, picker_btn.1);
+    // 按可见文字点击，避免卡片高度随路径显示变化导致固定坐标失效
+    d.click_label("选择此文件夹");
     d.settle(10);
-    if d.app().modal.is_some() {
-        // 仍未点中则尝试更靠上的位置（无文件名输入行时更矮）
-        d.snapshot("flow-export-dir-after-click");
-        panic!(
-            "点击“选择此文件夹”未生效，当前弹层={:?}",
-            d.app().modal.as_ref().map(|m| m.kind.name())
-        );
-    }
+    assert!(
+        d.app().modal.is_none(),
+        "点击“选择此文件夹”应关闭目录选择器，当前弹层={:?}",
+        d.app().modal.as_ref().map(|m| m.kind.name())
+    );
     // 等待导出任务完成并弹出恢复结果
     wait_until(&mut d, "恢复导出完成", |a| {
         a.modal

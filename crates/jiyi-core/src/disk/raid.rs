@@ -170,6 +170,25 @@ impl Raid {
     pub fn check(&self) -> Result<()> {
         self.members.iter().flatten().try_for_each(Member::check)
     }
+    fn read_mirror(
+        &self,
+        first: usize,
+        count: usize,
+        off: usize,
+        dst: &mut [u8],
+    ) -> io::Result<()> {
+        let mut error = io::ErrorKind::NotFound.into();
+        for i in first..first + count {
+            if let Some(member) = &self.members[i] {
+                match member.read(dst, self.offsets[i] + off) {
+                    Ok(()) => return Ok(()),
+                    Err(e) => error = e,
+                }
+            }
+        }
+        dst.fill(0);
+        Err(error)
+    }
     pub fn read(&self, mut b: &mut [u8], mut p: usize) -> io::Result<()> {
         if b.len() > self.size.saturating_sub(p) {
             return Err(io::ErrorKind::UnexpectedEof.into());
@@ -194,13 +213,10 @@ impl Raid {
                     (disk, pos)
                 }
                 "0" => (stripe % count, stripe / count * self.unit + within),
-                "1" => (self.members.iter().position(Option::is_some).unwrap(), p),
+                "1" => (0, p),
                 "10" => {
                     let pair = stripe % (count / 2) * 2;
-                    (
-                        pair + usize::from(self.members[pair].is_none()),
-                        stripe / (count / 2) * self.unit + within,
-                    )
+                    (pair, stripe / (count / 2) * self.unit + within)
                 }
                 "6" => {
                     let row = stripe / (count - 2);
@@ -233,7 +249,11 @@ impl Raid {
                 }
             };
             let (dst, rest) = b.split_at_mut(take);
-            if let Some(m) = &self.members[disk] {
+            if self.options.raid == "1" {
+                self.read_mirror(0, count, off, dst)?
+            } else if self.options.raid == "10" {
+                self.read_mirror(disk, 2, off, dst)?
+            } else if let Some(m) = &self.members[disk] {
                 m.read(dst, off + self.offsets[disk])?
             } else if self.options.raid == "6" {
                 self.reconstruct(dst, disk, off)?
@@ -330,6 +350,32 @@ mod tests {
     fn cleanup(paths: &[std::path::PathBuf]) {
         for p in paths {
             let _ = fs::remove_file(p);
+        }
+    }
+
+    #[test]
+    fn mirrors_retry_partial_reads_only_within_the_pair() {
+        for level in ["1", "10"] {
+            let mut disks = vec![vec![1; 1024], vec![2; 1024]];
+            if level == "10" {
+                disks.extend([vec![3; 1024], vec![4; 1024]]);
+            }
+            let paths = temp_files(level, &disks);
+            let opts = Options {
+                raid: level.into(),
+                stripe: 512,
+                ..Default::default()
+            };
+            let raid = Raid::assemble(open_members(&paths, &[]), &opts).unwrap();
+            fs::write(&paths[0], [1; 32]).unwrap();
+            let mut got = [0; 1024];
+            raid.read(&mut got, 0).unwrap();
+            assert_eq!(&got[..512], &[2; 512]);
+            assert_eq!(&got[512..], &[if level == "10" { 3 } else { 2 }; 512]);
+            fs::write(&paths[1], []).unwrap();
+            assert!(raid.read(&mut got[..512], 0).is_err());
+            assert_eq!(&got[..512], &[0; 512]);
+            cleanup(&paths);
         }
     }
 

@@ -747,13 +747,7 @@ fn full_scan_preview_export_verify_flow() {
     d.snapshot("flow-export-dir-picker");
     // 按可见文字点击，避免卡片高度随路径显示变化导致固定坐标失效
     d.click_label("选择此文件夹");
-    d.settle(10);
-    assert!(
-        d.app().modal.is_none(),
-        "点击“选择此文件夹”应关闭目录选择器，当前弹层={:?}",
-        d.app().modal.as_ref().map(|m| m.kind.name())
-    );
-    // 等待导出任务完成并弹出恢复结果
+    // 小文件可能在下一帧就已导出，直接等待选择器被恢复结果替换。
     wait_until(&mut d, "恢复导出完成", |a| {
         a.modal
             .as_ref()

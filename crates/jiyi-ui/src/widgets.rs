@@ -977,6 +977,7 @@ fn input_impl(
         Pos2::new(rect.right() - 10.0, rect.bottom() - 1.0),
     );
     let edit = TextEdit::singleline(value)
+        .char_limit(if masked { usize::MAX } else { 4096 })
         .id(id)
         .frame(false)
         .margin(Margin {
@@ -997,6 +998,9 @@ fn input_impl(
         egui::Layout::centered_and_justified(egui::Direction::TopDown),
         |ui| ui.add(edit),
     );
+    if !masked && response.changed() {
+        value.retain(|ch| !ch.is_control());
+    }
     // egui 将编辑历史保存在控件状态中，口令输入不应在撤销队列中保留副本。
     if masked {
         if let Some(mut state) = TextEdit::load_state(ui.ctx(), id) {

@@ -274,7 +274,12 @@ pub fn confirm_action(app: &mut App, action: ConfirmAction) {
                 open_device_confirm(app, i, OpenAfter::LoadSession(path));
             }
         }
-        ConfirmAction::OpenDevice { index, after } => open_device_now(app, index, after),
+        ConfirmAction::OpenDevice {
+            path,
+            size,
+            device,
+            after,
+        } => open_device_now(app, path, size, device, after),
         ConfirmAction::OpenContainer => container_modal_with(app, None),
         ConfirmAction::RaidAssemble => start_raid_assemble(app),
         ConfirmAction::RaidAssembleForce => spawn_raid_open(app),
@@ -401,7 +406,9 @@ pub fn open_device_confirm(app: &mut App, index: usize, after: OpenAfter) {
     let Some(v) = app.devices.get(index) else {
         return;
     };
+    use std::os::unix::fs::MetadataExt;
     let path = field(v, "path").to_string();
+    let device = Path::new(&path).metadata().ok().map(|m| m.rdev());
     let size = human(number(v, "size"));
     let model = field(v, "model").to_string();
     app.open_modal(ModalKind::Confirm(ConfirmDialog {
@@ -415,17 +422,12 @@ pub fn open_device_confirm(app: &mut App, index: usize, after: OpenAfter) {
         icon: Icon::Lock,
         require_check: None,
         checked: false,
-        action: ConfirmAction::OpenDevice { index, after },
+        action: ConfirmAction::OpenDevice { path:path.into(),size:number(v,"size"),device,after },
     }));
 }
 
-fn open_device_now(app: &mut App, index: usize, after: OpenAfter) {
+fn open_device_now(app: &mut App, path: PathBuf, size: u64, device: Option<u64>, after: OpenAfter) {
     app.close_modal();
-    let Some(v) = app.devices.get(index) else {
-        return;
-    };
-    let path = PathBuf::from(field(v, "path"));
-    let size = number(v, "size");
     let p2 = path.clone();
     let detail = format!("{}  ·  {}", path.display(), human(size));
     spawn(
@@ -434,8 +436,8 @@ fn open_device_now(app: &mut App, index: usize, after: OpenAfter) {
         move || {
             let result = (|| -> Result<Session> {
                 let src = Source::open(&p2, true, Access::Desktop)?;
-                if src.size != size {
-                    return Err("设备容量已变化，请刷新设备后重新选择".into());
+                if src.size != size || device.is_some() && src.device_number() != device {
+                    return Err("设备号或容量已变化，请刷新设备后重新选择".into());
                 }
                 Ok(Session::new(src))
             })();
@@ -722,7 +724,7 @@ pub(crate) fn start_session_op(app: &mut App, op: SessionOp) {
                     .filter(|p| !p.as_os_str().is_empty())
                     .unwrap_or(Path::new("."));
                 let target = s.src.output(parent, false)?;
-                s.save(&target, path)
+                s.save_with_control(&target, path, core::running)
             }
             SessionOp::Load { path, partial } => s.load(path, *partial),
         },
@@ -785,13 +787,14 @@ fn op_meta(app: &App, s: &Session, op: &SessionOp) -> (JobMeta, String) {
             .pause()
             .cancel("停止"),
         SessionOp::Save { path, .. } => {
-            JobMeta::new("保存会话", path.display().to_string(), JobVisual::Generic)
+            JobMeta::new("保存会话", path.display().to_string(), JobVisual::Generic).cancel("停止")
         }
         SessionOp::Load { path, .. } => JobMeta::new(
             "校验并载入会话",
             path.display().to_string(),
             JobVisual::Generic,
-        ),
+        )
+        .cancel("停止"),
     };
     let _ = app;
     (meta, detail)
@@ -1117,6 +1120,24 @@ pub fn tree_toggle(app: &mut App, i: usize) {
     };
     if changed {
         app.selection_changed();
+        app.recompute_list();
+        let visible = app.session.as_ref().map_or(0, |s| {
+            app.list
+                .ids
+                .iter()
+                .filter(|&&i| s.index.rows[i].selected == 1)
+                .count()
+        });
+        let hidden = app.list.checked.saturating_sub(visible);
+        if hidden > 0 {
+            app.toast(
+                Tone::Info,
+                format!(
+                    "已勾选 {} 项，其中 {hidden} 项在当前筛选范围外",
+                    app.list.checked
+                ),
+            );
+        }
     }
 }
 
@@ -1226,15 +1247,12 @@ pub fn wps_action(app: &mut App, act: WpsAct) {
             let ids = app.list.ids.clone();
             let keys = app.wps_keys.clone();
             if let Some(s) = app.session.as_mut() {
-                for h in &mut s.index.rows {
-                    h.selected = 0;
-                }
                 for &i in &ids {
-                    let key = keys.get(i).cloned().unwrap_or_default();
-                    if found.insert(key) {
-                        if let Some(h) = s.index.rows.get_mut(i) {
-                            h.selected = 1;
-                        }
+                    let Some(key) = keys.get(i) else {
+                        continue;
+                    };
+                    if let Some(h) = s.index.rows.get_mut(i) {
+                        h.selected = u8::from(found.insert(key));
                     }
                 }
             }
@@ -1886,7 +1904,32 @@ pub fn raid_assemble(app: &mut App) {
     if opts.device {
         app.open_modal(ModalKind::Confirm(ConfirmDialog {
             title: "确认只读访问阵列".into(),
-            body: "将逐个请求读取所选设备。请先停止写入并卸载已挂载分区。成员顺序或起点不正确会造成恢复内容错位。".into(),
+            body: format!(
+                "请先停止写入并卸载已挂载分区。请按顺序核对阵列成员和起点。\n\n{}",
+                app.raid
+                    .paths
+                    .iter()
+                    .enumerate()
+                    .map(|(i, path)| {
+                        let name = if path.as_os_str() == "-" {
+                            "缺失成员".into()
+                        } else {
+                            core::clean(&path.to_string_lossy())
+                        };
+                        let capacity = app
+                            .devices
+                            .iter()
+                            .find(|v| Path::new(field(v, "path")) == path)
+                            .map(|v| number(v, "size"))
+                            .or_else(|| path.metadata().ok().map(|m| m.len()))
+                            .filter(|&n| n > 0)
+                            .map(human)
+                            .unwrap_or_default();
+                        format!("{}. {name}    {capacity}", i + 1)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ),
             confirm: "只读打开".into(),
             cancel: "取消".into(),
             tone: Tone::Info,
@@ -1942,9 +1985,14 @@ fn spawn_raid_open(app: &mut App) {
         }
     );
     app.raid_open = false;
+    let after = app
+        .pending_session
+        .clone()
+        .map(OpenAfter::LoadSession)
+        .unwrap_or(OpenAfter::None);
     spawn(
         app,
-        JobMeta::new("组合只读阵列", detail, JobVisual::Generic),
+        JobMeta::new("组合只读阵列", detail, JobVisual::Generic).cancel("停止"),
         move || {
             let result = Source::array(&paths, &opts, Access::Desktop).map(Session::new);
             let containers = result
@@ -1953,7 +2001,7 @@ fn spawn_raid_open(app: &mut App) {
                 .unwrap_or_default();
             JobDone::Open {
                 result,
-                after: OpenAfter::None,
+                after,
                 device: None,
                 containers,
             }

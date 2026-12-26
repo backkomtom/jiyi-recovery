@@ -6,7 +6,8 @@ use crate::widgets::*;
 use egui::{Align, Align2, Color32, CornerRadius, CursorIcon, Layout, Pos2, Rect, Sense, Ui, Vec2};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
+use std::time::{Duration, UNIX_EPOCH};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PickKind {
@@ -156,7 +157,7 @@ pub struct PickerState {
     pub show_hidden: bool,
     pub version: u64,
     pub places: Vec<(Icon, String, PathBuf)>,
-    pending: Option<jiyi_app::disk::Directory>,
+    pending: Option<Receiver<std::io::Result<Vec<EntryInfo>>>>,
 }
 
 impl PickerState {
@@ -189,27 +190,30 @@ impl PickerState {
         self.error = None;
         self.path_input = self.cwd.display().to_string();
         self.version += 1;
-        self.pending = match jiyi_app::source::browse_directory(&self.cwd) {
-            Ok(rd) => Some(rd),
-            Err(e) => {
-                self.error = Some(match e.kind() {
-                    std::io::ErrorKind::PermissionDenied => "当前账户无法读取此目录".to_string(),
-                    _ => format!("无法读取目录：{e}"),
-                });
-                None
+        let (tx, rx) = sync_channel(2);
+        self.pending = Some(rx);
+        let cwd = self.cwd.clone();
+        let mode = self.mode.clone();
+        let all = self.show_all;
+        let hidden = self.show_hidden;
+        // Opening the directory and stat-ing network entries may block. A
+        // new navigation drops the old receiver, so stale batches never mix.
+        std::thread::spawn(move || {
+            if let Err(e) = Self::read_directory(&cwd, &mode, all, hidden, &tx) {
+                let _ = tx.send(Err(e));
             }
-        };
-        self.read_batch();
+        });
     }
-
-    // 目录句柄由界面独占，每帧只浏览有限条目。换目录时直接丢弃旧迭代器。
-    fn read_batch(&mut self) {
-        let Some(mut rd) = self.pending.take() else {
-            return;
-        };
-        let start = Instant::now();
+    fn read_directory(
+        cwd: &Path,
+        mode: &PickMode,
+        show_all: bool,
+        show_hidden: bool,
+        tx: &SyncSender<std::io::Result<Vec<EntryInfo>>>,
+    ) -> std::io::Result<()> {
+        let mut rd = jiyi_app::source::browse_directory(cwd)?;
         let filter_ext = |name: &str| -> bool {
-            if self.show_all || self.mode.exts.is_empty() {
+            if show_all || mode.exts.is_empty() {
                 return true;
             }
             let ext = Path::new(name)
@@ -217,36 +221,25 @@ impl PickerState {
                 .and_then(|e| e.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            self.mode.exts.iter().any(|x| x == &ext)
+            mode.exts.iter().any(|x| x == &ext)
         };
-        for n in 0..=512 {
-            if n == 512 || (n > 0 && start.elapsed() >= Duration::from_millis(5)) {
-                self.pending = Some(rd);
-                return;
-            }
-            let entry = match rd.next_name() {
-                Ok(Some(entry)) => entry,
-                Ok(None) => break,
-                Err(_) => {
-                    self.error = Some("目录读取中断，请刷新后重试".into());
-                    break;
-                }
-            };
+        let mut batch = Vec::new();
+        while let Some(entry) = rd.next_name()? {
             let filename = std::ffi::OsStr::from_bytes(entry.to_bytes());
             let name = filename.to_string_lossy().to_string();
-            if !self.show_hidden && name.starts_with('.') {
+            if !show_hidden && name.starts_with('.') {
                 continue;
             }
-            let path = self.cwd.join(filename);
+            let path = cwd.join(filename);
             let meta = match std::fs::metadata(&path) {
                 Ok(m) => m,
                 Err(_) => continue,
             };
             let is_dir = meta.is_dir();
-            if !is_dir && self.mode.kind == PickKind::Folder {
+            if !is_dir && mode.kind == PickKind::Folder {
                 continue;
             }
-            if !is_dir && self.mode.kind == PickKind::OpenFile && !filter_ext(&name) {
+            if !is_dir && mode.kind == PickKind::OpenFile && !filter_ext(&name) {
                 continue;
             }
             let modified = meta
@@ -254,14 +247,42 @@ impl PickerState {
                 .ok()
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .map(|d| d.as_secs());
-            self.entries.push(EntryInfo {
+            let name = if is_dir && path.is_symlink() {
+                format!("{name}  ↗")
+            } else {
+                name
+            };
+            batch.push(EntryInfo {
                 name,
                 path,
                 is_dir,
                 size: if is_dir { 0 } else { meta.len() },
                 modified,
             });
+            if batch.len() == 256 && tx.send(Ok(std::mem::take(&mut batch))).is_err() {
+                return Ok(());
+            }
         }
+        if !batch.is_empty() {
+            let _ = tx.send(Ok(batch));
+        }
+        Ok(())
+    }
+
+    fn read_batch(&mut self) {
+        let Some(rx) = &self.pending else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(batch)) => {
+                self.entries.extend(batch);
+                return;
+            }
+            Ok(Err(error)) => self.error = Some(format!("无法读取目录：{error}")),
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => (),
+        }
+        self.pending = None;
         let selected = self
             .selected
             .and_then(|i| self.entries.get(i))
@@ -300,8 +321,18 @@ impl PickerState {
 
     /// 当前确认将返回的路径（None 表示尚未选中可确认的目标）。
     pub fn confirm_path(&self) -> Option<PathBuf> {
+        let edited = self.path_input != self.cwd.to_string_lossy();
+        if edited
+            && (self.path_input.trim().is_empty() || self.path_input.chars().any(char::is_control))
+        {
+            return None;
+        }
+        let base = self.input_path();
         match self.mode.kind {
             PickKind::Folder => {
+                if edited {
+                    return base.is_dir().then_some(base);
+                }
                 if let Some(i) = self.selected {
                     if let Some(e) = self.entries.get(i) {
                         if e.is_dir {
@@ -312,6 +343,9 @@ impl PickerState {
                 Some(self.cwd.clone())
             }
             PickKind::OpenFile => {
+                if edited {
+                    return base.is_file().then_some(base);
+                }
                 if let Some(i) = self.selected {
                     if let Some(e) = self.entries.get(i) {
                         if !e.is_dir {
@@ -319,20 +353,20 @@ impl PickerState {
                         }
                     }
                 }
-                // 直接输入完整文件路径
-                let p = self.input_path();
-                if p.is_file() {
-                    Some(p)
-                } else {
-                    None
-                }
+                None
             }
             PickKind::SaveFile => {
                 let name = self.filename.as_str();
-                if name.trim().is_empty() || name.contains('/') || name == "." || name == ".." {
+                if !base.is_dir()
+                    || name.chars().any(char::is_control)
+                    || name.trim().is_empty()
+                    || name.contains('/')
+                    || name == "."
+                    || name == ".."
+                {
                     return None;
                 }
-                let mut p = self.cwd.join(name);
+                let mut p = base.join(name);
                 if !self.mode.ext.is_empty() && p.extension().is_none() {
                     p.set_extension(&self.mode.ext);
                 }
@@ -346,7 +380,12 @@ impl PickerState {
             if self.mode.kind == PickKind::SaveFile {
                 let problem = match path.symlink_metadata() {
                     Ok(_) => Some("此名称已被占用，请更换文件名"),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound && self.cwd.is_dir() => None,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::NotFound
+                            && path.parent().is_some_and(Path::is_dir) =>
+                    {
+                        None
+                    }
                     Err(_) => Some("无法检查保存位置，请重新选择文件夹"),
                 };
                 if let Some(message) = problem {
@@ -775,19 +814,28 @@ pub fn render_picker(
 
         // 底部
         row(ui, 8.0, |ui| {
-            let path_preview = match st.mode.kind {
-                PickKind::Folder => st
-                    .selected
-                    .and_then(|i| st.entries.get(i))
-                    .filter(|e| e.is_dir)
-                    .map(|e| e.path.clone())
-                    .unwrap_or_else(|| st.cwd.clone()),
-                _ => st.confirm_path().unwrap_or_default(),
-            };
-            let show = if st.pending.is_some() {
-                format!("正在读取目录 · 已列出 {} 项", st.entries.len())
-            } else {
-                path_preview.display().to_string()
+            let preview = st.confirm_path();
+            let show = match &preview {
+                Some(path) if st.mode.kind == PickKind::Folder => path
+                    .canonicalize()
+                    .unwrap_or_else(|_| path.clone())
+                    .display()
+                    .to_string(),
+                Some(path) if st.mode.kind == PickKind::SaveFile => path
+                    .parent()
+                    .and_then(|dir| dir.canonicalize().ok())
+                    .and_then(|dir| path.file_name().map(|name| dir.join(name)))
+                    .unwrap_or_else(|| path.clone())
+                    .display()
+                    .to_string(),
+                Some(path) => path.display().to_string(),
+                None if st.path_input != st.cwd.to_string_lossy() => {
+                    "请检查输入的路径和名称".into()
+                }
+                None if st.pending.is_some() => {
+                    format!("正在读取目录 · 已列出 {} 项", st.entries.len())
+                }
+                None => String::new(),
             };
             let left_w = (ui.available_width() - 218.0).max(100.0);
             ui.allocate_ui_with_layout(
@@ -804,7 +852,7 @@ pub fn render_picker(
                     PickKind::OpenFile => "打开",
                     PickKind::SaveFile => "保存",
                 };
-                let enabled = st.confirm_path().is_some();
+                let enabled = preview.is_some();
                 if Btn::primary(label)
                     .height(36.0)
                     .size(12.8)
@@ -915,6 +963,20 @@ mod tests {
         assert!(
             matches!(save.handle_submit(&ctx),Some(PickResult::Confirm(p)) if p == dir.join("new.jiyi"))
         );
+        let other = dir.join("other");
+        std::fs::create_dir(&other)?;
+        save.path_input = other.display().to_string();
+        assert_eq!(save.confirm_path(), Some(other.join("new.jiyi")));
+        save.filename = "bad\nname".into();
+        assert!(save.confirm_path().is_none());
+        save.filename = "ok".into();
+        save.path_input = dir.join("missing").display().to_string();
+        assert!(save.confirm_path().is_none());
+        picker.mode.kind = PickKind::Folder;
+        picker.path_input = save.path_input.clone();
+        assert!(picker.confirm_path().is_none());
+        picker.path_input = other.display().to_string();
+        assert_eq!(picker.confirm_path(), Some(other));
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }

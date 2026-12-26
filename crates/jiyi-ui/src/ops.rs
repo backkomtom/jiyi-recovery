@@ -308,9 +308,13 @@ pub fn open_directory(path: &Path) -> Result<()> {
     #[cfg(not(target_os = "macos"))]
     let mut cmd = std::process::Command::new("xdg-open");
     cmd.arg(&path);
-    cmd.stdout(std::process::Stdio::null())
+    let mut child = cmd
+        .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
     Ok(())
 }
 

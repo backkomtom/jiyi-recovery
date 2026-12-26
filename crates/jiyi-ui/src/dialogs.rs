@@ -155,7 +155,9 @@ pub enum ConfirmAction {
     NextBatch(PathBuf),
     SelectDevice(usize),
     OpenDevice {
-        index: usize,
+        path: PathBuf,
+        size: u64,
+        device: Option<u64>,
         after: OpenAfter,
     },
     RaidAssemble,
@@ -213,6 +215,7 @@ pub struct AliasDialog {
 }
 
 pub struct ScopeDraft {
+    pub confirm_scope: Option<core::formats::Scope>,
     pub mode: String,
     /// 明确勾选的格式扩展名；为空表示扫描所有支持格式。
     pub selected: std::collections::BTreeSet<String>,
@@ -403,7 +406,7 @@ impl App {
             }
             ModalKind::Confirm(d) => {
                 // 风险确认被 Esc/遮罩/取消关闭时，恢复单版本另存的现场。
-                if matches!(d.action, ConfirmAction::ExportRisk { .. }) {
+                if !self.busy() && matches!(d.action, ConfirmAction::ExportRisk { .. }) {
                     crate::actions::restore_single(self);
                 }
             }
@@ -2110,9 +2113,6 @@ impl App {
     // ------------------------------------------------------------------
 
     fn about_modal(&mut self, ui: &mut Ui, cx: &Cx) {
-        if self.busy() {
-            ui.disable();
-        }
         let pal = *cx.pal;
         row(ui, 14.0, |ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(54.0), Sense::hover());
@@ -2162,7 +2162,7 @@ impl App {
                             .icon(Icon::Refresh)
                             .height(34.0)
                             .size(12.8)
-                            .enabled(!self.live)
+                            .enabled(!self.live && !self.busy())
                             .show(ui, cx)
                             .clicked()
                         {
@@ -2209,7 +2209,7 @@ impl App {
                         !self.live,
                     );
                     if Btn::link("保存设置")
-                        .enabled(!self.live)
+                        .enabled(!self.live && !self.busy())
                         .show(ui, cx)
                         .clicked()
                     {
@@ -2234,7 +2234,7 @@ impl App {
                                 .icon(Icon::Shield)
                                 .height(34.0)
                                 .size(12.8)
-                                .enabled(!self.live)
+                                .enabled(!self.live && !self.busy())
                                 .show(ui, cx)
                                 .clicked()
                             {
@@ -2316,7 +2316,7 @@ impl App {
             if Btn::ghost("清除本地设置")
                 .icon(Icon::Trash)
                 .size(12.6)
-                .enabled(!self.live)
+                .enabled(!self.live && !self.busy())
                 .show(ui, cx)
                 .clicked()
             {

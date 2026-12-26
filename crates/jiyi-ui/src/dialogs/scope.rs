@@ -768,6 +768,23 @@ impl App {
                     self.close_modal();
                     return;
                 }
+                let reset = self
+                    .session
+                    .as_ref()
+                    .and_then(|s| s.points.get(&mode))
+                    .is_some_and(|p| {
+                        p.position > p.scope.start
+                            || !p.regions.is_empty()
+                            || p.fragment_position.is_some()
+                    });
+                if reset && (draft.confirm_scope.as_ref() != Some(&scope) || draft.error.is_none())
+                {
+                    draft.confirm_scope = Some(scope);
+                    draft.error = Some(
+                        "更改选项会清除该模式的扫描断点和待补扫区域。再次点“应用”确认。".into(),
+                    );
+                    return;
+                }
                 if let Some(s) = self.session.as_mut() {
                     match s.configure(&mode, scope) {
                         Ok(()) => {

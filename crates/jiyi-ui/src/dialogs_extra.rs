@@ -445,9 +445,6 @@ impl App {
                 actions::related_compare(self, dialog.reference, cand, dialog.external);
             } else if select_this {
                 if let Some(s) = self.session.as_mut() {
-                    for h in &mut s.index.rows {
-                        h.selected = 0;
-                    }
                     if let Some(h) = s.index.rows.get_mut(cand) {
                         h.selected = 1;
                     }
@@ -555,9 +552,6 @@ impl App {
         });
         if check {
             if let Some(s) = self.session.as_mut() {
-                for h in &mut s.index.rows {
-                    h.selected = 0;
-                }
                 if let Some(h) = s.index.rows.get_mut(data.cand_index) {
                     h.selected = 1;
                 }

@@ -2237,7 +2237,10 @@ fn external_backup_single_export_restores_selection() {
     let Some(ModalKind::Picker(picker)) = d.app_mut().modal.as_mut().map(|m| &mut m.kind) else {
         panic!("应打开另存目录选择器");
     };
-    picker.navigate(out);
+    // Direct confirmation must honor typed paths even without Enter.
+    picker.path_input = out.join("missing").display().to_string();
+    assert!(picker.confirm_path().is_none());
+    picker.path_input = out.display().to_string();
     d.settle(16);
     d.click_label("选择此文件夹");
     wait_until(&mut d, "另存外部备份", |app| !app.busy());

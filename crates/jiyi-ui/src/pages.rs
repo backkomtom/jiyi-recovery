@@ -834,28 +834,7 @@ pub fn results_page(app: &mut App, ui: &mut Ui, cx: &Cx) {
     let mut next_group = false;
     let mut names_click = false;
     let mut ext_choice: Option<usize> = None;
-    let ext_options: Vec<String> = if folders {
-        let mut set = std::collections::BTreeSet::new();
-        // 范围收窄后也保留选中的扩展名，用户仍能看见并取消这一筛选。
-        if !app.list.filter.ext.is_empty() {
-            set.insert(app.list.filter.ext.to_lowercase());
-        }
-        if let Some(s) = &app.session {
-            for h in &s.index.rows {
-                if !h.ext.is_empty() && app.tree.contains(&app.tree.active, h) {
-                    set.insert(h.ext.clone());
-                    if set.len() > 500 {
-                        break;
-                    }
-                }
-            }
-        }
-        let mut v = vec![String::new()];
-        v.extend(set);
-        v
-    } else {
-        Vec::new()
-    };
+    let ext_options = app.list.folder_extensions.clone();
     let cur_ext_idx = {
         let e = app.list.filter.ext.to_lowercase();
         ext_options

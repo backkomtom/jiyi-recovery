@@ -16,9 +16,9 @@ fn read_tail(mut pipe: impl std::io::Read + Send + 'static) -> std::thread::Join
             match pipe.read(&mut chunk) {
                 Ok(0) => break,
                 Ok(n) => {
-                    if kept.len() < limit {
-                        let take = n.min(limit - kept.len());
-                        kept.extend_from_slice(&chunk[..take]);
+                    kept.extend_from_slice(&chunk[..n]);
+                    if kept.len() > limit {
+                        kept.drain(..kept.len() - limit);
                     }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,

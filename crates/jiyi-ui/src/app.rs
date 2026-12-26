@@ -113,6 +113,7 @@ pub struct ListState {
     pub query: Query,
     pub filter: Filter,
     pub ids: Vec<usize>,
+    pub folder_extensions: Vec<String>,
     pub page: usize,
     pub focus: Option<usize>,
     pub dirty: bool,
@@ -568,6 +569,7 @@ pub struct VerifyState {
     pub page: usize,
     pub focus: Option<usize>,
     pub ids: Vec<usize>,
+    pub folder_extensions: Vec<String>,
     pub message: Option<String>,
     pub dirty: bool,
 }
@@ -1633,6 +1635,23 @@ impl App {
         let total = self.list.ids.len();
         self.list.page = self.list.page.min(total.saturating_sub(1) / PAGE_SIZE);
         self.tree.rebuild(&s.index.rows);
+        self.list.folder_extensions.clear();
+        if self.tree.folders {
+            let mut set = std::collections::BTreeSet::new();
+            if !self.list.filter.ext.is_empty() {
+                set.insert(self.list.filter.ext.to_lowercase());
+            }
+            for h in &s.index.rows {
+                if !h.ext.is_empty() && self.tree.contains(&self.tree.active, h) {
+                    set.insert(h.ext.clone());
+                    if set.len() > 500 {
+                        break;
+                    }
+                }
+            }
+            self.list.folder_extensions.push(String::new());
+            self.list.folder_extensions.extend(set);
+        }
     }
 
     pub fn max_page(&self) -> usize {

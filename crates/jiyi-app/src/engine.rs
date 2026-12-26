@@ -8,11 +8,27 @@ use std::{
 /// 以 `__engine <action> ...` 重新启动自身，既避免部署额外的伴随二进制，
 /// 也保证已安装版、便携版与测试环境行为一致。
 pub fn command(action: &str) -> Result<Command> {
+    #[cfg(not(debug_assertions))]
+    let exe = env::current_exe()?;
+    #[cfg(debug_assertions)]
     let exe = match env::var_os("JIYI_ENGINE") {
         Some(path) if !path.is_empty() => PathBuf::from(path),
         _ => env::current_exe()?,
     };
     let mut c = Command::new(exe);
+    #[cfg(target_os = "linux")]
+    unsafe {
+        let parent = libc::getpid();
+        c.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if libc::getppid() != parent {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        });
+    }
     c.arg("__engine").arg(action).stderr(Stdio::piped());
     Ok(c)
 }
@@ -298,7 +314,11 @@ pub fn json_input(action: &str, data: &[u8]) -> Result<Value> {
     )?;
     let sent = proc.input().write_all(data);
     let mut buf = vec![];
-    proc.output().take(8 * MIB).read_to_end(&mut buf)?;
+    proc.output().take(8 * MIB + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > 8 * MIB {
+        // Drop kills and reaps the writer before it can block on the pipe.
+        return Err("引擎返回的数据过长".into());
+    }
     proc.finish()?;
     sent?;
     Ok(serde_json::from_slice(&buf)?)

@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 fn is_stop_error(e: &impl std::fmt::Display) -> bool {
     let msg = e.to_string();
-    msg.contains("任务已停止") || msg.contains("已停止")
+    matches!(msg.trim(), "任务已停止" | "已停止")
 }
 
 impl App {
@@ -162,7 +162,7 @@ impl App {
                 }
                 Ok(session) => {
                     let n = session.index.rows.len();
-                    let notice = session.notice.clone();
+                    let notice = session.notes();
                     let (keys, groups) = ops::wps_keys(&session.index.rows);
                     self.session = Some(session);
                     self.wps_keys = keys;
@@ -553,7 +553,7 @@ impl App {
                     _ => Status::Done,
                 });
                 if status == Status::Stopped {
-                    let notice = session.notice.clone();
+                    let notice = session.notes();
                     self.log(LogLevel::Warn, "扫描", "已停止");
                     if !notice.is_empty() {
                         self.toast(Tone::Info, notice);
@@ -766,7 +766,7 @@ impl App {
                     self.scenario = None;
                     self.in_results = true;
                     self.has_scan = true;
-                    self.unsaved = false;
+                    self.unsaved = partial;
                     let mode = self
                         .session
                         .as_ref()
@@ -859,6 +859,9 @@ pub fn open_scope_modal(app: &mut App) {
     let Some(s) = app.session.as_ref() else {
         return;
     };
+    if app.mode == 0 {
+        return;
+    }
     let mode = core::MODES[app.mode.min(2)].to_string();
     let prior = s
         .points
@@ -879,6 +882,7 @@ pub fn open_scope_modal(app: &mut App) {
         })
         .unwrap_or(1);
     let draft = ScopeDraft {
+        confirm_scope: None,
         mode,
         selected: prior.types.clone(),
         group,

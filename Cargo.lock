@@ -1696,7 +1696,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jiyi-app"
-version = "0.1.0-Beta-2"
+version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "flate2",
@@ -1711,7 +1711,7 @@ dependencies = [
 
 [[package]]
 name = "jiyi-cli"
-version = "0.1.0-Beta-2"
+version = "0.1.0"
 dependencies = [
  "aes",
  "cfb",
@@ -1727,7 +1727,7 @@ dependencies = [
 
 [[package]]
 name = "jiyi-core"
-version = "0.1.0-Beta-2"
+version = "0.1.0"
 dependencies = [
  "aes",
  "aho-corasick",
@@ -1755,21 +1755,21 @@ dependencies = [
 
 [[package]]
 name = "jiyi-device"
-version = "0.1.0-Beta-2"
+version = "0.1.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "jiyi-engine"
-version = "0.1.0-Beta-2"
+version = "0.1.0"
 dependencies = [
  "jiyi-core",
 ]
 
 [[package]]
 name = "jiyi-ui"
-version = "0.1.0-Beta-2"
+version = "0.1.0"
 dependencies = [
  "aes",
  "eframe",
@@ -2843,9 +2843,9 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "ruzstd"
-version = "0.8.3"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7c1c839d570d835527c9a5e4db7cb2198683a988cb9d7293fc8674e6bd58fc8"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
 
 [[package]]
 name = "scoped-tls"
@@ -4116,7 +4116,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.0-Beta-2"
+version = "0.1.0"
 dependencies = [
  "flate2",
  "image",

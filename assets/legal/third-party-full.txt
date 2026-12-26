@@ -574,7 +574,7 @@ rustversion v1.0.23  (MIT OR Apache-2.0)
   LICENSE-APACHE → [77]
   LICENSE-MIT → [4]
 
-ruzstd v0.8.3  (MIT)
+ruzstd v0.9.1  (MIT)
   Moritz Borcherding <moritz.borcherding@web.de>
   LICENSE → [101]
 

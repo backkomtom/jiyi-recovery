@@ -338,7 +338,7 @@ THIRD-PARTY-APACHE-2.0.txt。
   rustix                          0.38.44       Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
   rustix                          1.1.7         Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
   rustversion                     1.0.23        MIT OR Apache-2.0
-  ruzstd                          0.8.3         MIT
+  ruzstd                          0.9.1         MIT
   scoped-tls                      1.0.1         MIT/Apache-2.0
   scopeguard                      1.2.0         MIT OR Apache-2.0
   serde                           1.0.230       MIT OR Apache-2.0

@@ -1,6 +1,6 @@
 # 安全与隐私联系
 
-辑佚数据恢复 `0.1.0` 由 [backkomtom](https://github.com/backkomtom) 维护。仅最新发布的版本提供安全修复。
+辑佚数据恢复 `0.1.1` 由 [backkomtom](https://github.com/backkomtom) 维护。仅最新发布的版本提供安全修复。
 
 ## 私密报告
 

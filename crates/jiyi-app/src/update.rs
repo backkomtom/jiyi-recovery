@@ -638,6 +638,13 @@ mod tests {
             assert_eq!(chosen.version, "0.1.0");
         }
         assert!(best_release(&records, "amd64", "0.1.0-1", false, compare_versions)?.is_none());
+        let patch = [release("v0.1.1", "jiyi-recovery_0.1.1-1_amd64.deb")];
+        for old in ["0.1.0~beta1-1", "0.1.0~beta2-1", "0.1.0-1"] {
+            let chosen =
+                best_release(&patch, "amd64", old, old.contains('~'), compare_versions)?.unwrap();
+            assert_eq!(chosen.version, "0.1.1");
+        }
+        assert!(best_release(&patch, "amd64", "0.1.1-1", false, compare_versions)?.is_none());
         Ok(())
     }
     #[test]

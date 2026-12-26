@@ -5,7 +5,7 @@
 //!   cargo xtask package --arch arm64 --output-dir dist
 //!   cargo xtask portable --arch all --output-dir dist
 //!   cargo xtask checksums --dir dist
-//!   cargo xtask inspect dist/jiyi-recovery_0.1.0-1_amd64.deb
+//!   cargo xtask inspect dist/jiyi-recovery_0.1.1-1_amd64.deb
 //!
 //! 不依赖 Python、dpkg-deb 或系统 tar；ar/tar/gzip/MD5/SHA-256 全部由 Rust 实现。
 

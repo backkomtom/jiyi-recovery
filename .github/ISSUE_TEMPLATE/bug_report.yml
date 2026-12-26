@@ -62,7 +62,7 @@ body:
     id: version
     attributes:
       label: 软件版本与安装方式
-      placeholder: 例如：0.1.0-Beta-1，DEB 安装版 / Live 便携版
+      placeholder: 例如：0.1.1，DEB 安装版 / Live 便携版
     validations:
       required: true
 

@@ -26,7 +26,7 @@
   <img src="https://img.shields.io/badge/实现-Rust-yellow" alt="实现语言">
 </p>
 
-> ⚠️ **当前版本 `v0.1.0`**，本次更新主要修复恢复与升级过程中的问题。[查看发布记录](https://github.com/backkomtom/jiyi-recovery/releases/latest)。恢复前请先停止向来源磁盘写入；重要数据请提前备份。
+> ⚠️ **当前版本 `v0.1.1`**，本次更新改进 FAT 文件名恢复、任务停止和导出失败提示。[查看发布记录](https://github.com/backkomtom/jiyi-recovery/releases/latest)。恢复前请先停止向来源磁盘写入；重要数据请提前备份。
 
 ---
 
@@ -118,11 +118,11 @@ getconf GNU_LIBC_VERSION
 
 | 处理器架构 | 适用硬件 | 安装包（[全部发布文件](https://github.com/backkomtom/jiyi-recovery/releases)） |
 | --- | --- | --- |
-| `x86_64` / `amd64` | 常见 64 位 x86 处理器 | [**jiyi-recovery_0.1.0-1_amd64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0/jiyi-recovery_0.1.0-1_amd64.deb) |
-| `aarch64` / `arm64` | 64 位 ARM 处理器 | [**jiyi-recovery_0.1.0-1_arm64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0/jiyi-recovery_0.1.0-1_arm64.deb) |
-| `loongarch64` / `loong64` | LoongArch64 处理器（LP64D ABI v1，glibc ≥ 2.36） | [**jiyi-recovery_0.1.0-1_loong64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0/jiyi-recovery_0.1.0-1_loong64.deb) |
-| `mips64el` | MIPS64r2 小端（N64） | [**jiyi-recovery_0.1.0-1_mips64el.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0/jiyi-recovery_0.1.0-1_mips64el.deb) |
-| `mips64` | MIPS64r2 大端（N64） | [**jiyi-recovery_0.1.0-1_mips64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0/jiyi-recovery_0.1.0-1_mips64.deb) |
+| `x86_64` / `amd64` | 常见 64 位 x86 处理器 | [**jiyi-recovery_0.1.1-1_amd64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.1/jiyi-recovery_0.1.1-1_amd64.deb) |
+| `aarch64` / `arm64` | 64 位 ARM 处理器 | [**jiyi-recovery_0.1.1-1_arm64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.1/jiyi-recovery_0.1.1-1_arm64.deb) |
+| `loongarch64` / `loong64` | LoongArch64 处理器（LP64D ABI v1，glibc ≥ 2.36） | [**jiyi-recovery_0.1.1-1_loong64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.1/jiyi-recovery_0.1.1-1_loong64.deb) |
+| `mips64el` | MIPS64r2 小端（N64） | [**jiyi-recovery_0.1.1-1_mips64el.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.1/jiyi-recovery_0.1.1-1_mips64el.deb) |
+| `mips64` | MIPS64r2 大端（N64） | [**jiyi-recovery_0.1.1-1_mips64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.1/jiyi-recovery_0.1.1-1_mips64.deb) |
 
 > LoongArch64 旧 ABI、MIPS N32 和 MIPS Release 6 需要各自匹配的构建环境；使用 `loongarch64` 作为包架构名的系统还需核对加载器和 ABI。
 
@@ -130,7 +130,7 @@ getconf GNU_LIBC_VERSION
 
 ```bash
 arch=$(dpkg --print-architecture)
-deb="jiyi-recovery_0.1.0-1_$arch.deb"
+deb="jiyi-recovery_0.1.1-1_$arch.deb"
 
 # 建议与 SHA256SUMS 放在同一目录后先校验
 sha256sum --check --ignore-missing SHA256SUMS
@@ -148,7 +148,7 @@ jiyi-recover accept-license        # 阅读用户协议与隐私政策
 ```
 
 > **安装提示**：
-> * 本版 DEB 版本为 `0.1.0-1`。已安装 Beta-1 或 Beta-2 的用户可以在“关于”中检查更新，也可以用上面的命令直接升级。
+> * 本版 DEB 版本为 `0.1.1-1`。已安装 v0.1.0、Beta-1 或 Beta-2 的用户可以在“关于”中检查更新，也可以用上面的命令直接升级。
 > * 如果图形安装器提示“安装包损坏”，请先核对 `ls -l` 文件大小和 `sha256sum`；确认文件完整后，使用终端 `sudo apt install ./文件名.deb` 安装。部分系统提示 `_apt` 无法访问桌面文件属于常见警告，不影响安装；
 > * 若系统安全中心拦截未签名应用，请在测试机中按系统提示开启开发者模式或允许可信来源后再安装；
 > * 使用普通桌面账户启动，访问受限设备时由系统弹窗单独授权；
@@ -156,10 +156,10 @@ jiyi-recover accept-license        # 阅读用户协议与隐私政策
 
 ### Live 便携版（免安装）
 
-下载 [**五架构通用 Live 包**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0/jiyi-live_0.1.0_amd64-arm64-loong64-mips64el-mips64.tar.gz)，同一份压缩包可在 x86_64、ARM64、LoongArch64 和 MIPS64 大小端系统上使用。解压即可运行，完整说明（内存工作区、启动方式、与安装版的差异和使用限制）见 [Live 便携模式](#live-便携模式内存运行)。
+下载 [**五架构通用 Live 包**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.1/jiyi-live_0.1.1_amd64-arm64-loong64-mips64el-mips64.tar.gz)，同一份压缩包可在 x86_64、ARM64、LoongArch64 和 MIPS64 大小端系统上使用。解压即可运行，完整说明（内存工作区、启动方式、与安装版的差异和使用限制）见 [Live 便携模式](#live-便携模式内存运行)。
 
 ```bash
-tar -xzf jiyi-live_0.1.0_amd64-arm64-loong64-mips64el-mips64.tar.gz
+tar -xzf jiyi-live_0.1.1_amd64-arm64-loong64-mips64el-mips64.tar.gz
 ./jiyi-live/start.sh
 ```
 

@@ -1,6 +1,6 @@
 # 辑佚数据恢复测试指南
 
-本指南适用于 `0.1.0`。从仓库根目录执行 Cargo 命令。自动化测试使用合成镜像、临时目录和离屏界面，可在 Linux 或 macOS 上运行。目标机验收需要相应架构的 Linux 环境。工具链、运行库和交叉编译步骤见[构建与发布](docs/BUILDING.md)。
+本指南适用于 `0.1.1`。从仓库根目录执行 Cargo 命令。自动化测试使用合成镜像、临时目录和离屏界面，可在 Linux 或 macOS 上运行。目标机验收需要相应架构的 Linux 环境。工具链、运行库和交叉编译步骤见[构建与发布](docs/BUILDING.md)。
 
 ## 运行工作区测试
 
@@ -90,8 +90,8 @@ JIYI_REDUCE_MOTION=1 cargo test --locked -p jiyi-ui --test interact -- --test-th
 本地检查已生成的文件时，以下示例采用 `dist/` 下的 x86_64 安装包。其他目标使用对应的实际文件名。`xtask inspect` 读取包结构和 ELF 头，签名检查按[签名与发布更新](docs/BUILDING.md#签名与发布更新)执行。
 
 ```sh
-cargo xtask inspect dist/jiyi-recovery_0.1.0-1_amd64.deb
-dpkg-deb -f dist/jiyi-recovery_0.1.0-1_amd64.deb Package Version Architecture Depends
+cargo xtask inspect dist/jiyi-recovery_0.1.1-1_amd64.deb
+dpkg-deb -f dist/jiyi-recovery_0.1.1-1_amd64.deb Package Version Architecture Depends
 cd dist
 sha256sum --check SHA256SUMS
 ```
@@ -110,7 +110,7 @@ jiyi-recover --version
 jiyi-recover accept-license
 ```
 
-两条版本命令应输出 `0.1.0`。阅读并同意协议后，执行 `jiyi-recover --agree self-test` 和 `jiyi-recover --live --agree self-test`。便携版在解压目录中执行 `./jiyi-live/start.sh --cli --agree self-test`。Linux 自检会核对引擎已知摘要及设备枚举，JSON 中 `passed` 应为 `true`，失败返回码为 6。对照 `arch` 和 `byte_order` 确认目标，另记录 `memory_available`、`index_budget` 与 `session_format`。MIPS64 两种字节序可能得到相同的 `uname -m`，需结合 `readelf` 和自检输出判断。
+两条版本命令应输出 `0.1.1`。阅读并同意协议后，执行 `jiyi-recover --agree self-test` 和 `jiyi-recover --live --agree self-test`。便携版在解压目录中执行 `./jiyi-live/start.sh --cli --agree self-test`。Linux 自检会核对引擎已知摘要及设备枚举，JSON 中 `passed` 应为 `true`，失败返回码为 6。对照 `arch` 和 `byte_order` 确认目标，另记录 `memory_available`、`index_budget` 与 `session_format`。MIPS64 两种字节序可能得到相同的 `uname -m`，需结合 `readelf` 和自检输出判断。
 
 ### 启动与设置
 

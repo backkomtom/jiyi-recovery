@@ -668,9 +668,34 @@ fn btrfs_image(text: &[u8]) -> Vec<u8> {
 
 #[test]
 fn btrfs_quick_encoded_scan_previews_and_exports_zlib_content() {
+    check_btrfs_copy(false);
+}
+
+#[test]
+fn btrfs_dup_retries_corrupt_tree_and_data_after_session_load() {
+    check_btrfs_copy(true);
+}
+
+fn check_btrfs_copy(dup: bool) {
     let d = Case::new();
     let text = b"<gpx>Offline Btrfs compressed content</gpx>";
-    fs::write(d.file("btrfs.img"), btrfs_image(text)).unwrap();
+    let mut img = btrfs_image(text);
+    if dup {
+        img.extend_from_within(..);
+        let sb = &mut img[BFS_SUPER as usize..BFS_SUPER as usize + 4096];
+        sb[112..120].copy_from_slice(&(2 * BFS_SIZE as u64).to_le_bytes());
+        sb[160..164].copy_from_slice(&129u32.to_le_bytes());
+        let chunk = &mut sb[811 + 17..];
+        chunk[24..32].copy_from_slice(&32u64.to_le_bytes());
+        chunk[44..46].copy_from_slice(&2u16.to_le_bytes());
+        chunk[80..88].copy_from_slice(&1u64.to_le_bytes());
+        chunk[88..96].copy_from_slice(&(BFS_SIZE as u64).to_le_bytes());
+        let sum = btrfs_sum(&sb[32..]);
+        sb[..4].copy_from_slice(&sum.to_le_bytes());
+        img[BFS_FS_TREE as usize] ^= 1;
+        img[BFS_DATA as usize] = 0;
+    }
+    fs::write(d.file("btrfs.img"), img).unwrap();
     let rows = d.call(
         &["scan", "btrfs.img", "--mode", "quick", "-s", "b.jiyi"],
         true,
@@ -680,6 +705,9 @@ fn btrfs_quick_encoded_scan_previews_and_exports_zlib_content() {
     assert_eq!(rows[0]["path_state"], "full");
     assert_eq!(rows[0]["size"], text.len());
     assert_eq!(rows[0]["encoded"][0][0], 1);
+    if dup {
+        assert_eq!(rows[0]["encoded"][0][5], BFS_SIZE as u64 + BFS_DATA);
+    }
     let preview = d.call(&["preview", "btrfs.img", "-s", "b.jiyi", "1"], true);
     assert!(preview[0]["text"]
         .as_str()

@@ -73,7 +73,9 @@ pub(super) fn validate(ranges: &[(u64, u64)], size: u64) -> Result<()> {
     if ranges.is_empty() || ranges.len() > 16_385 {
         return Err("文件范围数量无效".into());
     }
-    let mut ordered = ranges.to_vec();
+    validate_physical(ranges.to_vec(), size)
+}
+pub(super) fn validate_physical(mut ordered: Vec<(u64, u64)>, size: u64) -> Result<()> {
     ordered.sort_unstable();
     let mut end = 0;
     for (start, length) in ordered {
@@ -107,7 +109,12 @@ fn export(action: &str, args: &[String], size: u64, view: Option<disk::View>) ->
         Request::Raw(r) => (r, None),
         Request::Encoded { ranges, encoded } => (ranges, Some(encoded)),
     };
-    validate(&ranges, size)?;
+    if let Some(parts) = &plan {
+        codec::size(&ranges, parts)?;
+        validate_physical(codec::physical(&ranges, parts), size)?;
+    } else {
+        validate(&ranges, size)?;
+    }
     let output = if action == "copy-ranges" {
         let target = args.get(4).ok_or("缺少副本句柄")?.parse::<i32>()?;
         Some(new_output(&source, target, libc::O_RDWR)?)

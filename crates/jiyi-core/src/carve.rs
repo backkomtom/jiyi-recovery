@@ -964,20 +964,29 @@ fn probe(
         };
     }
 }
+fn declaration_root(bytes: &[u8]) -> Option<usize> {
+    let mut tail = if bytes.starts_with(b"<?xml") {
+        bytes.get(find(bytes, b"?>")? + 2..)?.trim_ascii_start()
+    } else {
+        bytes
+    };
+    if tail.starts_with(b"<!DOCTYPE ") {
+        tail = tail.get(find(tail, b">")? + 1..)?.trim_ascii_start();
+    }
+    (tail.starts_with(b"<") && tail.len() < bytes.len()).then_some(bytes.len() - tail.len())
+}
+
 // Only regular, sparse images can report filesystem holes. On unsupported
 // filesystems or block devices use the normal sequential read path.
 #[cfg(unix)]
 pub(super) fn next_data(src: &Source, pos: usize, end: usize) -> usize {
     use std::os::fd::AsRawFd;
+    let Some(file) = src.file.plain() else {
+        return pos;
+    };
     let absolute = src.base + pos;
     // All source reads are positional. lseek only changes the shared cursor.
-    let offset = unsafe {
-        libc::lseek(
-            src.file.plain().expect("sparse file").as_raw_fd(),
-            absolute as libc::off_t,
-            libc::SEEK_DATA,
-        )
-    };
+    let offset = unsafe { libc::lseek(file.as_raw_fd(), absolute as libc::off_t, libc::SEEK_DATA) };
     if offset < 0 {
         return if io::Error::last_os_error().raw_os_error() == Some(libc::ENXIO) {
             end
@@ -1065,6 +1074,7 @@ pub fn scan_windows(
         let scan_end = end.min(stop);
         let mut pos = begin.max(start);
         let mut skip = pos;
+        let mut declared_root = None;
         let mut index = ZipIndex::default();
         while pos < scan_end {
             if sparse && end - pos > MIB {
@@ -1172,6 +1182,18 @@ pub fn scan_windows(
                     {
                         continue;
                     }
+                    // A declaration and its root describe the same document.
+                    // Other nested signatures still get a full review.
+                    if declared_root.as_ref().is_some_and(|(root, end, kind)| {
+                        *root == p && *end == p + r.n && *kind == r.kind
+                    }) {
+                        continue;
+                    }
+                    if matches!(sig, b"<?xml" | b"<!DOCTYPE html") {
+                        if let Some(offset) = declaration_root(&bytes[delta..]) {
+                            declared_root = Some((p + offset, p + r.n, r.kind.clone()));
+                        }
+                    }
                     if hits >= MAX_HITS {
                         src.emit(json!({"limit":"candidates", "position":p}))?;
                         return Ok(());
@@ -1181,6 +1203,7 @@ pub fn scan_windows(
                     // A false positive in a dense window can span another file.
                     // Recheck all observed headers when the user requests it.
                     if review_end.is_none()
+                        && !matches!(r.kind.as_str(), "html" | "pdf" | "sqlite" | "bmp")
                         && (r.grade == "A"
                             || r.grade == "B"
                             || (sig == b"<?xml" && r.kind == "svg"))

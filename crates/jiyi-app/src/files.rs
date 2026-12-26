@@ -503,19 +503,28 @@ pub(crate) fn export_with_encoding(
         "written": written, "failed": failed.len(), "warnings": warnings,
         "streams": extracted, "review": review, "limited": limited, "duplicates": duplicates
     });
-    send(&mut input, &summary)?;
-    for row in rows {
-        send(&mut input, row)?
-    }
-    input.write_all(b"\n")?;
-    input.flush()?;
-    drop(input);
-    p.finish()?;
-    manifest.sync_all()?;
-    page.sync_all()?;
-    for name in ["report.html", "manifest.json"] {
-        publish(&root.join(format!("{name}.partial")), &root.join(name))?
-    }
+    let finish = || -> Result<()> {
+        send(&mut input, &summary)?;
+        for row in rows {
+            send(&mut input, row)?
+        }
+        input.write_all(b"\n")?;
+        input.flush()?;
+        drop(input);
+        p.finish()?;
+        manifest.sync_all()?;
+        page.sync_all()?;
+        for name in ["report.html", "manifest.json"] {
+            publish(&root.join(format!("{name}.partial")), &root.join(name))?
+        }
+        Ok(())
+    };
+    finish().map_err(|error| {
+        format!(
+            "报告或清单生成失败，已写入的副本位于 {}：{error}",
+            root.display()
+        )
+    })?;
     summary["failed_ids"] = json!(failed);
     Ok(summary)
 }
@@ -651,7 +660,15 @@ pub fn preview(src: &mut Source, h: &Hit) -> Result<Preview> {
         b.validate(f)?;
     }
     Ok(Preview {
-        text: text.replace('\0', "").chars().take(65536).collect(),
+        text: text
+            .chars()
+            .filter(|&ch| ch != '\0')
+            .take(65536)
+            .map(|ch| match ch {
+                '\n' | '\r' | '\t' => ch,
+                _ => clean_char(ch),
+            })
+            .collect(),
         hex,
         data,
     })
@@ -698,7 +715,7 @@ mod tests {
             time: 0,
             mode: "quick".into(),
             ranges: vec![(0, frame_len as u64)],
-            encoded: vec![(1, len as u64, 0, len as u64, 4096)],
+            encoded: vec![codec::Part(1, len as u64, 0, len as u64, 4096, None)],
             selected: 0,
             sample: None,
             path_state: "full".into(),
@@ -749,7 +766,7 @@ mod tests {
         std::fs::write(&path, [0u8; 4096]).unwrap();
         let src = Source::open(&path, false, Access::Desktop).unwrap();
         let h = Hit {
-            encoded: vec![(1, 100, 0, 50, 512)],
+            encoded: vec![codec::Part(1, 100, 0, 50, 512, None)],
             ..encoded_hit(10, 50)
         };
         // 先由 Hit::valid 拒绝无效 plan；transfer_plan 本身由引擎再次校验。

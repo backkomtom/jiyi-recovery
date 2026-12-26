@@ -83,10 +83,33 @@ fn physical_ranges_and_decoded_lengths_agree_at_edges() {
                 let valid = length > 0 && length <= size - start;
                 assert_eq!(imaging::validate(&ranges, size).is_ok(), valid);
                 if valid {
-                    let raw = [(0, length, 0, length, 0)];
+                    let raw = [codec::Part(0, length, 0, length, 0, None)];
                     assert_eq!(codec::size(&ranges, &raw).unwrap(), length);
                 }
             }
         }
+    }
+}
+
+#[test]
+fn declaration_and_root_are_one_candidate_even_in_review() {
+    for doc in [
+        "<?xml version=\"1.0\"?> <kml><Document/></kml>",
+        "<!DOCTYPE html>\n<html><body>text</body></html>",
+    ] {
+        let src = Source::fixture(doc.as_bytes());
+        carve::scan_windows(
+            &src,
+            0,
+            [Ok((0, doc.len()))],
+            Some(doc.len()),
+            &formats::Scope::default(),
+            false,
+        )
+        .unwrap();
+        let rows = src.output.borrow();
+        let mut ranges = rows.iter().filter_map(|r| r.get("ranges"));
+        assert_eq!(ranges.next(), Some(&json!([[0, doc.len()]])));
+        assert!(ranges.next().is_none());
     }
 }

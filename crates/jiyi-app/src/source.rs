@@ -387,6 +387,7 @@ impl Source {
         let mut media = Vec::new();
         let mut seen = HashSet::new();
         for path in paths {
+            running()?;
             if path == Path::new("-") {
                 members.push(None);
                 continue;
@@ -487,6 +488,12 @@ impl Source {
         self.regions = regions;
         Ok(())
     }
+    pub fn device_number(&self) -> Option<u64> {
+        self.media
+            .first()
+            .filter(|m| m.meta.file_type().is_block_device())
+            .map(|m| m.meta.rdev())
+    }
     pub fn modified(&self) -> Option<i64> {
         (!self.raw)
             .then(|| self.media.iter().map(|m| stamp(&m.meta).3).max())
@@ -574,13 +581,19 @@ impl Source {
         }
         Ok(())
     }
-    pub fn sample(&self, ranges: &[(u64, u64)]) -> Result<String> {
+    pub fn sample(&self, ranges: &[(u64, u64)], plan: &[codec::Part]) -> Result<String> {
         let mut d = Sha256::new();
-        let (a, n) = ranges[0];
-        let (b, m) = ranges[ranges.len() - 1];
-        for (pos, len) in [(a, n.min(4096)), (b + m - m.min(4096), m.min(4096))] {
+        for (i, tail) in [(0, false), (ranges.len() - 1, true)] {
+            let (pos, n) = ranges[i];
+            let len = n.min(4096);
             let mut buf = vec![0; len as usize];
-            self.file.read_exact_at(&mut buf, pos)?;
+            codec::read_copy(
+                &self.file,
+                pos,
+                plan.get(i).and_then(|part| part.5),
+                if tail { n - len } else { 0 },
+                &mut buf,
+            )?;
             d.update(buf);
             if ranges.len() == 1 && n <= 4096 {
                 break;
@@ -596,7 +609,7 @@ impl Source {
             }
         }
         if let Some(ref sample) = h.sample {
-            if &self.sample(&h.ranges)? != sample {
+            if &self.sample(&h.ranges, &h.encoded)? != sample {
                 return Err("候选首尾抽样已变化，已跳过".into());
             }
         } else if self.raw {

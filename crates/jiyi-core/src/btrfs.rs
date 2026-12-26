@@ -5,15 +5,21 @@
 use super::*;
 use catalog::Catalog;
 use std::collections::{BTreeMap, HashSet};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Chunk {
+    primary: usize,
+    alternate: Option<usize>,
+    size: usize,
+}
 struct Fs<'a> {
     src: &'a Source,
     sb: &'a [u8],
-    chunks: BTreeMap<usize, (usize, usize)>,
+    chunks: BTreeMap<usize, Chunk>,
     node: usize,
     sector: usize,
 }
 impl Fs<'_> {
-    fn chunk(&self, start: usize, data: &[u8]) -> Result<(usize, usize)> {
+    fn chunk(&self, start: usize, data: &[u8]) -> Result<Chunk> {
         if data.len() < 80 {
             return Err("Btrfs 块映射截断".into());
         }
@@ -31,12 +37,36 @@ impl Fs<'_> {
         {
             return Err("Btrfs 块映射越界".into());
         }
-        Ok((at, size))
+        let alternate = if count == 2 {
+            let second = wide(data, 88);
+            if wide(data, 80) != wide(self.sb, 201)
+                || size > self.src.size.saturating_sub(second)
+                || second.abs_diff(at) < size
+            {
+                return Err("Btrfs DUP 副本映射无效".into());
+            }
+            Some(second)
+        } else {
+            None
+        };
+        Ok(Chunk {
+            primary: at,
+            alternate,
+            size,
+        })
     }
     fn pos(&self, logical: usize, n: usize) -> Option<usize> {
-        let (&start, &(at, size)) = self.chunks.range(..=logical).next_back()?;
+        let (&start, chunk) = self.chunks.range(..=logical).next_back()?;
         let delta = logical - start;
-        (n != 0 && n <= size.saturating_sub(delta)).then(|| at + delta)
+        (n != 0 && n <= chunk.size.saturating_sub(delta)).then(|| chunk.primary + delta)
+    }
+    fn alternate(&self, logical: usize) -> Option<usize> {
+        let (&start, chunk) = self.chunks.range(..=logical).next_back()?;
+        let delta = logical - start;
+        if delta >= chunk.size {
+            return None;
+        }
+        Some(chunk.alternate? + delta)
     }
     fn tree(
         &self,
@@ -50,20 +80,40 @@ impl Fs<'_> {
                 return Err("Btrfs 树过大或循环".into());
             }
             let pos = self.pos(addr, self.node).ok_or("Btrfs 树地址无映射")?;
-            let b = self.src.read(pos, self.node)?;
-            let depth = b[100];
-            let n = le(&b, 96);
-            let width = if depth == 0 { 25 } else { 33 };
-            if !discover::probe::crc(!0, &b[32..]) != le(&b, 0) as u32
-                || wide(&b, 48) != addr
-                || depth > 8
-                || level.is_some_and(|v| v != depth)
-                || generation.is_some_and(|g| g != wide(&b, 80))
-                || n > (self.node - 101) / width
-                || b[32..48] != self.sb[32..48]
-            {
-                return Err("Btrfs 树块校验失败".into());
-            }
+            let read_node = |pos| -> Result<_> {
+                let b = self.src.read(pos, self.node)?;
+                let depth = b[100];
+                let n = le(&b, 96);
+                let width = if depth == 0 { 25 } else { 33 };
+                if !discover::probe::crc(!0, &b[32..]) != le(&b, 0) as u32
+                    || wide(&b, 48) != addr
+                    || depth > 8
+                    || level.is_some_and(|v| v != depth)
+                    || generation.is_some_and(|g| g != wide(&b, 80))
+                    || n > (self.node - 101) / width
+                    || b[32..48] != self.sb[32..48]
+                {
+                    return Err("Btrfs 树块校验失败".into());
+                }
+                if depth == 0 {
+                    let mut end = self.node;
+                    for entry in b[101..].chunks_exact(width).take(n) {
+                        let offset = 101 + le(entry, 17);
+                        if offset < 101 + n * width || offset > end || le(entry, 21) > end - offset
+                        {
+                            return Err("Btrfs 叶子项越界".into());
+                        }
+                        end = offset;
+                    }
+                }
+                Ok((pos, b, depth, n, width))
+            };
+            // Never visit a partially validated leaf before retrying DUP.
+            let (pos, b, depth, n, width) =
+                read_node(pos).or_else(|error| match self.alternate(addr) {
+                    Some(second) => read_node(second),
+                    None => Err(error),
+                })?;
             self.src.budget.probes(n)?;
             if depth != 0 {
                 if stack.len() + n > 32768 {
@@ -74,16 +124,9 @@ impl Fs<'_> {
                 }
                 continue;
             }
-            let mut end = self.node;
             for entry in b[101..].chunks_exact(width).take(n) {
-                let offset = 101usize
-                    .checked_add(le(entry, 17))
-                    .ok_or("Btrfs 偏移溢出")?;
+                let offset = 101 + le(entry, 17);
                 let len = le(entry, 21);
-                if offset < 101 + n * width || offset > end || len > end - offset {
-                    return Err("Btrfs 叶子项越界".into());
-                }
-                end = offset;
                 visit(
                     wide(entry, 0),
                     entry[8],
@@ -135,6 +178,11 @@ impl Fs<'_> {
             }
             _ => return None,
         };
+        let alternate = if b[20] == 1 {
+            self.alternate(wide(b, 21))
+        } else {
+            None
+        };
         let n = n.min(remaining);
         if n == 0 || n > ram.saturating_sub(skip) {
             return None;
@@ -143,11 +191,28 @@ impl Fs<'_> {
             if n > stored.saturating_sub(skip) {
                 return None;
             }
-            Some(((at + skip, n), (0, n as u64, 0, n as u64, 0)))
+            Some((
+                (at + skip, n),
+                codec::Part(
+                    0,
+                    n as u64,
+                    0,
+                    n as u64,
+                    0,
+                    alternate.map(|at| (at + skip) as u64),
+                ),
+            ))
         } else if stored > 0 && stored <= 262144 && ram <= 131072 {
             Some((
                 (at, stored),
-                (b[16], ram as u64, skip as u64, n as u64, self.sector as u64),
+                codec::Part(
+                    b[16],
+                    ram as u64,
+                    skip as u64,
+                    n as u64,
+                    self.sector as u64,
+                    alternate.map(|p| p as u64),
+                ),
             ))
         } else {
             None
@@ -181,7 +246,11 @@ impl FileItem {
             current,
             self.runs.clone(),
             why,
-            if compressed { &self.parts } else { &[] },
+            if compressed || self.parts.iter().any(|p| p.5.is_some()) {
+                &self.parts
+            } else {
+                &[]
+            },
         )
     }
 }
@@ -366,7 +435,19 @@ mod tests {
         Fs {
             src,
             sb,
-            chunks,
+            chunks: chunks
+                .into_iter()
+                .map(|(start, (primary, size))| {
+                    (
+                        start,
+                        Chunk {
+                            primary,
+                            alternate: None,
+                            size,
+                        },
+                    )
+                })
+                .collect(),
             node: 16384,
             sector: 4096,
         }
@@ -417,9 +498,26 @@ mod tests {
         let sb = fsid_sb();
         let f = fs(&src, &sb, BTreeMap::new());
         let single = chunk_rec(65536, 0, 1, 1, 4096);
-        assert_eq!(f.chunk(0, &single).unwrap(), (4096, 65536));
-        let dup = chunk_rec(32768, 32, 2, 1, 8192);
-        assert_eq!(f.chunk(0, &dup).unwrap(), (8192, 32768));
+        assert_eq!(
+            f.chunk(0, &single).unwrap(),
+            Chunk {
+                primary: 4096,
+                alternate: None,
+                size: 65536
+            }
+        );
+        let mut dup = chunk_rec(32768, 32, 2, 1, 8192);
+        assert!(f.chunk(0, &dup).is_err());
+        dup[80..88].copy_from_slice(&1u64.to_le_bytes());
+        dup[88..96].copy_from_slice(&65536u64.to_le_bytes());
+        assert_eq!(
+            f.chunk(0, &dup).unwrap(),
+            Chunk {
+                primary: 8192,
+                alternate: Some(65536),
+                size: 32768
+            }
+        );
         // 不支持的 RAID profile 或条带数量。
         assert!(f.chunk(0, &chunk_rec(65536, 64, 1, 1, 4096)).is_err());
         assert!(f.chunk(0, &chunk_rec(65536, 0, 2, 1, 4096)).is_err());
@@ -452,7 +550,7 @@ mod tests {
         raw[21..].copy_from_slice(b"hello");
         let (range, part) = f.extent(&raw, pos, 5).unwrap();
         assert_eq!(range, (pos + 21, 5));
-        assert_eq!(part, (0, 5, 0, 5, 0));
+        assert_eq!(part, codec::Part(0, 5, 0, 5, 0, None));
 
         // 普通 extent：disk_bytenr 映射后跳过 extent_offset。
         let mut reg = extent_rec(0, 20);
@@ -464,10 +562,10 @@ mod tests {
         reg[45..53].copy_from_slice(&10u64.to_le_bytes());
         let (range, part) = f.extent(&reg, 0, 100).unwrap();
         assert_eq!(range, (4096 + 1024 + 4, 10));
-        assert_eq!(part, (0, 10, 0, 10, 0));
+        assert_eq!(part, codec::Part(0, 10, 0, 10, 0, None));
         let (range, part) = f.extent(&reg, 0, 7).unwrap();
         assert_eq!(range, (4096 + 1024 + 4, 7));
-        assert_eq!(part, (0, 7, 0, 7, 0));
+        assert_eq!(part, codec::Part(0, 7, 0, 7, 0, None));
         assert!(f.extent(&reg, 0, 0).is_none());
         // skip 大于有效数据时拒绝。
         let mut bad = reg.clone();
@@ -483,10 +581,10 @@ mod tests {
         z[45..53].copy_from_slice(&60u64.to_le_bytes());
         let (range, part) = f.extent(&z, 0, 50).unwrap();
         assert_eq!(range, (70_000, 80));
-        assert_eq!(part, (1, 64, 4, 50, 4096));
+        assert_eq!(part, codec::Part(1, 64, 4, 50, 4096, None));
         let (range, part) = f.extent(&z, 0, 60).unwrap();
         assert_eq!(range, (70_000, 80));
-        assert_eq!(part, (1, 64, 4, 60, 4096));
+        assert_eq!(part, codec::Part(1, 64, 4, 60, 4096, None));
         // 不支持的压缩编码、类型、额外标志或过大长度。
         let mut bad = z.clone();
         bad[16] = 4;
@@ -506,6 +604,44 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    #[test]
+    fn dup_retries_invalid_nodes_without_duplicate_visits() {
+        let good = leaf_node(0, 7, &[(1, 1, 0, b"ok")]);
+        let mut corrupt = good.clone();
+        corrupt[0] ^= 1;
+        let sb = fsid_sb();
+        for first in [good.clone(), corrupt.clone(), leaf_node(4096, 7, &[])] {
+            let src = Source::fixture(&[first, good.clone()].concat());
+            let mut fs = fs(&src, &sb, BTreeMap::new());
+            fs.chunks.insert(
+                0,
+                Chunk {
+                    primary: 0,
+                    alternate: Some(good.len()),
+                    size: good.len(),
+                },
+            );
+            let mut count = 0;
+            fs.tree(0, |_, _, _, d, _| {
+                assert_eq!(d, b"ok");
+                count += 1;
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(count, 1);
+        }
+        let src = Source::fixture(&corrupt.repeat(2));
+        let mut fs = fs(&src, &sb, BTreeMap::new());
+        fs.chunks.insert(
+            0,
+            Chunk {
+                primary: 0,
+                alternate: Some(good.len()),
+                size: good.len(),
+            },
+        );
+        assert!(fs.tree(0, |_, _, _, _, _| Ok(())).is_err());
+    }
     #[test]
     fn tree_passes_share_the_same_read_budget() {
         let leaf = leaf_node(0, 7, &[(42, 1, 0, b"inode")]);
@@ -608,7 +744,7 @@ mod tests {
             time: 12,
             received: 5,
             runs: vec![(100, 5)],
-            parts: vec![(1, 5, 0, 5, 4096)],
+            parts: vec![codec::Part(1, 5, 0, 5, 4096, None)],
             invalid: false,
         };
         item.finish(&mut cat, true).unwrap();

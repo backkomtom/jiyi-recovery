@@ -104,7 +104,7 @@ impl<'a> Catalog<'a> {
             return Ok(());
         };
         let only = !matches!(self.action, "quick" | "quick-encoded");
-        if !parts.is_empty() && self.action != "quick-encoded" {
+        if parts.iter().any(|p| p.0 != 0) && self.action != "quick-encoded" {
             return Ok(());
         }
         if only
@@ -171,7 +171,7 @@ impl<'a> Catalog<'a> {
         if !raw.is_empty() && raw != name.as_bytes() {
             row["raw_names"] = json!({(name): formats::raw_hex(&raw)});
         }
-        if !parts.is_empty() {
+        if !parts.is_empty() && self.action == "quick-encoded" {
             row["encoded"] = json!(parts)
         }
         #[cfg(test)]
@@ -255,7 +255,7 @@ mod tests {
             true,
             vec![(100, 50)],
             "why",
-            &[(1, 50, 0, 50, 4096)],
+            &[codec::Part(1, 50, 0, 50, 4096, None)],
         )
         .unwrap();
         assert!(cat.rows.is_empty());
@@ -269,7 +269,7 @@ mod tests {
             true,
             vec![(100, 50)],
             "why",
-            &[(1, 50, 0, 50, 4096)],
+            &[codec::Part(1, 50, 0, 50, 4096, None)],
         )
         .unwrap();
         assert_eq!(cat.rows.len(), 1);

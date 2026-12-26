@@ -1,10 +1,46 @@
 //! Optional quick-encoded rows: encoded[i] describes ranges[i] as
-//! [codec,expanded_bytes,skip,logical_bytes,sector_bytes]. Codec 0 is raw,
+//! [codec,expanded_bytes,skip,logical_bytes,sector_bytes,optional_DUP_offset]. Codec 0 is raw,
 //! 1 zlib, 2 Btrfs-framed LZO1X, 3 Zstandard. Decode one bounded extent at a
 //! time for preview, assessment and export.
 use crate::discover::{probe::bytes, Reader};
 use std::io::{self, Read};
-pub type Part = (u8, u64, u64, u64, u64);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Part(
+    pub u8,
+    pub u64,
+    pub u64,
+    pub u64,
+    pub u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub Option<u64>,
+);
+
+/// Both locations must be within the same source and disjoint from the
+/// other stored extents. Only the primary ranges contribute to logical size.
+pub fn physical(ranges: &[(u64, u64)], plan: &[Part]) -> Vec<(u64, u64)> {
+    let mut all = ranges.to_vec();
+    all.extend(
+        ranges
+            .iter()
+            .zip(plan)
+            .filter_map(|(&(_, len), part)| part.5.map(|at| (at, len))),
+    );
+    all
+}
+pub fn read_copy(
+    r: &dyn Reader,
+    at: u64,
+    alternate: Option<u64>,
+    offset: u64,
+    buf: &mut [u8],
+) -> io::Result<()> {
+    let read = |pos: u64, buf: &mut [u8]| {
+        r.read_exact_at(buf, pos.checked_add(offset).ok_or_else(invalid)?)
+    };
+    read(at, buf).or_else(|e| match alternate {
+        Some(pos) => read(pos, buf),
+        None => Err(e),
+    })
+}
 fn invalid() -> io::Error {
     io::Error::other("Btrfs 压缩数据或范围无效")
 }
@@ -13,7 +49,7 @@ pub fn size(ranges: &[(u64, u64)], plan: &[Part]) -> io::Result<u64> {
         return Err(invalid());
     }
     let mut total = 0u64;
-    for (&(_, n), &(codec, expanded, skip, len, sector)) in ranges.iter().zip(plan) {
+    for (&(_, n), &Part(codec, expanded, skip, len, sector, _)) in ranges.iter().zip(plan) {
         if n == 0
             || len == 0
             || skip > expanded
@@ -194,7 +230,7 @@ pub fn stream(
     mut emit: impl FnMut(&[u8]) -> io::Result<()>,
 ) -> io::Result<()> {
     size(ranges, plan)?;
-    for (&(p, n), &(codec, expanded, skip, len, sector)) in ranges.iter().zip(plan) {
+    for (&(p, n), &Part(codec, expanded, skip, len, sector, alternate)) in ranges.iter().zip(plan) {
         if limit == 0 {
             break;
         }
@@ -203,20 +239,24 @@ pub fn stream(
             let mut pos = 0;
             while pos < take {
                 let count = (take - pos).min(1 << 20);
-                emit(&bytes(
-                    r,
-                    p.checked_add(pos).ok_or_else(invalid)?,
-                    count as usize,
-                )?)?;
+                let mut buf = vec![0; count as usize];
+                read_copy(r, p, alternate, pos, &mut buf)?;
+                emit(&buf)?;
                 pos += count
             }
         } else {
-            let data = decode(
-                &bytes(r, p, n as usize)?,
-                codec,
-                expanded as usize,
-                sector as usize,
-            )?;
+            let unpack = |at| {
+                decode(
+                    &bytes(r, at, n as usize)?,
+                    codec,
+                    expanded as usize,
+                    sector as usize,
+                )
+            };
+            let data = unpack(p).or_else(|e| match alternate {
+                Some(at) => unpack(at),
+                None => Err(e),
+            })?;
             emit(&data[skip as usize..(skip + take) as usize])?
         }
         limit -= take
@@ -276,18 +316,41 @@ mod tests {
     }
 
     #[test]
+    fn legacy_plans_round_trip_and_dup_reads_retry_once() {
+        let raw: Part = serde_json::from_str("[0,3,0,3,0]").unwrap();
+        assert_eq!(serde_json::to_string(&raw).unwrap(), "[0,3,0,3,0]");
+        let mut dup = raw;
+        dup.5 = Some(0);
+        assert_eq!(collect(&Mem(b"abc".to_vec()), &[(8, 3)], &[dup], 3), b"abc");
+        assert!(stream(&Mem(vec![]), &[(8, 3)], &[dup], 3, |_| Ok(())).is_err());
+        let frame = zlib(b"abc");
+        let n = frame.len() as u64;
+        let input = Mem([vec![0; frame.len()], frame].concat());
+        assert_eq!(
+            collect(&input, &[(0, n)], &[Part(1, 3, 0, 3, 4096, Some(n))], 3),
+            b"abc"
+        );
+    }
+
+    #[test]
     fn size_checks_plan_and_ranges() {
-        assert_eq!(size(&[(0, 5)], &[(0, 5, 0, 5, 0)]).unwrap(), 5);
-        assert_eq!(size(&[(10, 20)], &[(1, 100, 3, 17, 4096)]).unwrap(), 17);
+        assert_eq!(size(&[(0, 5)], &[Part(0, 5, 0, 5, 0, None)]).unwrap(), 5);
+        assert_eq!(
+            size(&[(10, 20)], &[Part(1, 100, 3, 17, 4096, None)]).unwrap(),
+            17
+        );
         let bad = [
             (vec![(0, 5)], vec![]),
-            (vec![(0, 0)], vec![(0, 0, 0, 0, 0)]),
-            (vec![(0, 5)], vec![(0, 5, 0, 4, 0)]),
-            (vec![(0, 5)], vec![(4, 5, 0, 5, 0)]),
-            (vec![(0, 5)], vec![(1, 200_000, 0, 5, 4096)]),
-            (vec![(0, 5)], vec![(1, 5, 0, 5, 512)]),
-            (vec![(0, 262145)], vec![(1, 100, 0, 5, 4096)]),
-            (vec![(0, 5)], vec![(0, 5, 0, 5, 0), (0, 1, 0, 1, 0)]),
+            (vec![(0, 0)], vec![Part(0, 0, 0, 0, 0, None)]),
+            (vec![(0, 5)], vec![Part(0, 5, 0, 4, 0, None)]),
+            (vec![(0, 5)], vec![Part(4, 5, 0, 5, 0, None)]),
+            (vec![(0, 5)], vec![Part(1, 200_000, 0, 5, 4096, None)]),
+            (vec![(0, 5)], vec![Part(1, 5, 0, 5, 512, None)]),
+            (vec![(0, 262145)], vec![Part(1, 100, 0, 5, 4096, None)]),
+            (
+                vec![(0, 5)],
+                vec![Part(0, 5, 0, 5, 0, None), Part(0, 1, 0, 1, 0, None)],
+            ),
         ];
         for (ranges, plan) in bad {
             assert!(size(&ranges, &plan).is_err(), "{ranges:?} {plan:?}");
@@ -299,9 +362,16 @@ mod tests {
         let msg = b"hello world";
         for (codec, frame) in [(1, zlib(msg)), (2, lzo_literal(msg)), (3, zstd_raw(msg))] {
             let data = Mem(frame.clone());
-            let plan = [(codec, msg.len() as u64, 0, msg.len() as u64, 4096)];
+            let plan = [Part(
+                codec,
+                msg.len() as u64,
+                0,
+                msg.len() as u64,
+                4096,
+                None,
+            )];
             assert_eq!(collect(&data, &[(0, frame.len() as u64)], &plan, 100), msg);
-            let plan = [(codec, msg.len() as u64, 6, 5, 4096)];
+            let plan = [Part(codec, msg.len() as u64, 6, 5, 4096, None)];
             assert_eq!(
                 collect(&data, &[(0, frame.len() as u64)], &plan, 100),
                 b"world"
@@ -314,13 +384,21 @@ mod tests {
     fn stream_concatenates_raw_and_decoded_and_honours_limit() {
         let z = zlib(b"1234567");
         let data = Mem([b"abcdeXYZ".to_vec(), z.clone()].concat());
-        let plan = [(0, 5, 0, 5, 0), (1, 7, 1, 5, 4096)];
+        let plan = [Part(0, 5, 0, 5, 0, None), Part(1, 7, 1, 5, 4096, None)];
         let ranges = [(0, 5), (8, z.len() as u64)];
         assert_eq!(collect(&data, &ranges, &plan, 100), b"abcde23456");
         assert_eq!(collect(&data, &ranges, &plan, 7), b"abcde23");
         assert_eq!(collect(&data, &ranges, &plan, 0), b"");
     }
 
+    #[test]
+    fn zstd_frames_respect_the_extent_and_window_bounds() {
+        let mut frame = zstd_raw(b"bounded");
+        assert!(decode(&frame, 3, 6, 4096).is_err());
+        frame[4] = 0;
+        frame[5] = 57;
+        assert!(decode(&frame, 3, 7, 4096).is_err());
+    }
     #[test]
     fn rejects_corrupt_frames_and_truncated_input() {
         let good = zstd_raw(b"hello");
@@ -329,7 +407,7 @@ mod tests {
         assert!(stream(
             &Mem(bad),
             &[(0, good.len() as u64)],
-            &[(3, 5, 0, 5, 4096)],
+            &[Part(3, 5, 0, 5, 4096, None)],
             100,
             |_| Ok(())
         )
@@ -339,7 +417,7 @@ mod tests {
         assert!(stream(
             &Mem(bad),
             &[(0, good.len() as u64)],
-            &[(3, 5, 0, 5, 4096)],
+            &[Part(3, 5, 0, 5, 4096, None)],
             100,
             |_| Ok(())
         )
@@ -349,7 +427,7 @@ mod tests {
         assert!(stream(
             &Mem(bad),
             &[(0, good.len() as u64)],
-            &[(3, 5, 0, 5, 4096)],
+            &[Part(3, 5, 0, 5, 4096, None)],
             100,
             |_| Ok(())
         )
@@ -357,7 +435,7 @@ mod tests {
         assert!(stream(
             &Mem(vec![0; 8]),
             &[(0, 8)],
-            &[(1, 5, 0, 5, 4096)],
+            &[Part(1, 5, 0, 5, 4096, None)],
             100,
             |_| Ok(())
         )
@@ -368,7 +446,7 @@ mod tests {
         assert!(stream(
             &Mem(bad),
             &[(0, lzo.len() as u64)],
-            &[(2, 11, 0, 11, 4096)],
+            &[Part(2, 11, 0, 11, 4096, None)],
             100,
             |_| Ok(())
         )
@@ -376,7 +454,7 @@ mod tests {
         assert!(stream(
             &Mem(lzo),
             &[(0, 999)],
-            &[(2, 11, 0, 11, 4096)],
+            &[Part(2, 11, 0, 11, 4096, None)],
             100,
             |_| Ok(())
         )

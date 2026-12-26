@@ -28,7 +28,27 @@ pub fn checks() -> Value {
     json!({"ok":"结构通过","review":"需复核","limited":"有限检查","locked":"已加密","unchecked":"未支持"})
 }
 pub fn clean(s: &str) -> String {
-    s.chars().map(|c|if c.is_control()||matches!(c,'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'){'_'}else{c}).collect()
+    s.chars().map(clean_char).collect()
+}
+pub(crate) fn clean_char(c: char) -> char {
+    if c.is_control()
+        || matches!(c,'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+    {
+        '_'
+    } else {
+        c
+    }
+}
+fn valid_path(path: &str) -> bool {
+    let first = path
+        .split(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .as_bytes();
+    !(first.len() == 2 && first[0].is_ascii_alphabetic() && first[1] == b':')
+        && !path
+            .split(['/', '\\'])
+            .any(|part| matches!(part, ".." | "." | ""))
 }
 pub fn extension(s: &str) -> String {
     Path::new(s)
@@ -146,6 +166,7 @@ impl Hit {
             .map(|(k, v)| 96 + k.len() + v.len())
             .sum::<usize>()
             + self.encoded.len() * std::mem::size_of::<codec::Part>()
+            + self.encoded.iter().filter(|p| p.5.is_some()).count() * 24
             + self.ranges.len() * 72
             + self.why.len()
             + self.name.len()
@@ -167,17 +188,8 @@ impl Hit {
         Ok(())
     }
     pub fn valid(&mut self, src: &Source, import: bool) -> Result<bool> {
-        if import {
-            for path in std::iter::once(&self.name).chain(&self.alternates) {
-                let bytes = path.as_bytes();
-                if path
-                    .split(['/', '\\'])
-                    .any(|part| matches!(part, ".." | "." | ""))
-                    || bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
-                {
-                    return Err("会话包含绝对路径、路径穿越或无效相对路径".into());
-                }
-            }
+        if !valid_path(&self.name) || self.alternates.iter().any(|s| !valid_path(s)) {
+            return Err("会话包含绝对路径、路径穿越或无效相对路径".into());
         }
         self.why = clean(&self.why);
         if self.ranges.is_empty()
@@ -218,7 +230,7 @@ impl Hit {
                 .map(|(k, v)| (clean(&k), v))
                 .collect();
         }
-        let mut ordered = self.ranges.clone();
+        let mut ordered = codec::physical(&self.ranges, &self.encoded);
         ordered.sort_unstable();
         let mut end = 0;
         let mut size = 0;
@@ -280,6 +292,8 @@ pub struct Point {
     pub limit_reached: String,
     #[serde(default)]
     pub restricted: u64,
+    #[serde(default)]
+    pub sparse_skipped: u64,
     #[serde(default)]
     pub regions: Vec<(u64, u64)>,
     #[serde(default)]
@@ -356,6 +370,12 @@ impl Point {
                 .to_string(),
             )
         }
+        if self.sparse_skipped != 0 {
+            parts.push(format!(
+                "ext4 跳过 {} 次含空洞、未写入区段或映射不完整的记录，未读取预分配块的残留内容。",
+                self.sparse_skipped
+            ));
+        }
         if self.restricted > 0 {
             parts.push(format!(
                 "有 {} 次文件头检查受到限制，重复或残缺的文件头也计入次数。",
@@ -414,6 +434,14 @@ impl Index {
                 h.conflict_group = None;
                 h.overlap_with = None;
                 spans.extend(h.ranges.iter().map(|&(start, len)| (start, start + len, i)));
+                spans.extend(
+                    h.encoded
+                        .iter()
+                        .zip(&h.ranges)
+                        .filter_map(|(part, &(_, len))| {
+                            part.5.map(|start| (start, start + len, i))
+                        }),
+                );
             }
         }
         spans.sort_unstable();
@@ -432,6 +460,12 @@ impl Index {
                 owner = i;
             }
         }
+        // Never lose the conflict flag or grade when the explanation would
+        // exceed the index budget. A shorter explanation can reuse old space.
+        self.refresh_budget(true);
+        if self.rows.iter().any(|h| h.overlap_with.is_some()) {
+            self.merge_revision += 1;
+        }
         for (i, h) in self.rows.iter_mut().enumerate() {
             let Some(peer) = h.overlap_with else { continue };
             h.conflict_group = Some(root(&mut parents, i) + 1);
@@ -445,9 +479,18 @@ impl Index {
                 .strip_prefix("数据区重叠：")
                 .and_then(|s| s.split_once(" · "))
                 .map_or(h.why.as_str(), |(_, rest)| rest);
+            let growth = self.cap.min(2048 * MIB).saturating_sub(self.used) as usize;
+            let available = (512 * MIB as usize)
+                .saturating_sub(self.reasons)
+                .min(MAX_CANDIDATE_COST.saturating_sub(h.cost()) as usize)
+                .min(if self.memory_low { 0 } else { growth });
+            let limit = (old_len + available).min(8192);
+            if limit < prefix.len() {
+                continue;
+            }
             h.why = format!(
                 "{prefix}{}",
-                &reason[..reason.floor_char_boundary(8192 - prefix.len())]
+                &reason[..reason.floor_char_boundary(limit - prefix.len())]
             );
             self.reasons = self.reasons.saturating_sub(old_len) + h.why.len();
             self.used = self.used.saturating_sub(old_len as u64) + h.why.len() as u64;
@@ -488,7 +531,12 @@ impl Index {
         let candidate_cost = h.cost();
         let cost = self.used - old.map_or(0, Hit::cost) + candidate_cost;
         let reasons = self.reasons - old.map_or(0, |h| h.why.len()) + h.why.len();
-        let spans = self.spans + if old.is_some() { 0 } else { h.ranges.len() };
+        let spans = self.spans
+            + if old.is_some() {
+                0
+            } else {
+                h.ranges.len() + h.encoded.iter().filter(|part| part.5.is_some()).count()
+            };
         if old.is_none() && self.rows.len() >= 4_000_000
             || spans > 16_000_000
             || reasons > 512 * MIB as usize
@@ -547,6 +595,25 @@ impl Index {
             row["current"] = json!(u8::from(row["current"] == true));
         }
         let mut h: Hit = serde_json::from_value(row)?;
+        if !import {
+            // A backslash may be a literal Unix filename byte. Do not let a
+            // label become a directory separator when reloading a session.
+            for name in std::iter::once(&mut h.name).chain(&mut h.alternates) {
+                if !valid_path(name) {
+                    let old = name.clone();
+                    *name = old
+                        .split('/')
+                        .map(|part| match part {
+                            "" | "." | ".." => "_".to_string(),
+                            _ => part.replace(['\\', ':'], "_"),
+                        })
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    h.raw_names.remove(&old);
+                    h.why.push_str(" · 原路径含无效分量，显示名已调整");
+                }
+            }
+        }
         if v.part > 0 || v.base > 0 {
             let label = if v.part > 0 {
                 format!("分区{}", v.part)
@@ -555,6 +622,11 @@ impl Index {
             };
             for r in &mut h.ranges {
                 r.0 = r.0.checked_add(v.base).ok_or("分区偏移越界")?
+            }
+            for part in &mut h.encoded {
+                if let Some(at) = &mut part.5 {
+                    *at = at.checked_add(v.base).ok_or("副本偏移越界")?;
+                }
             }
             if h.path_state != "unknown" {
                 if !h.raw_names.is_empty() {
@@ -604,7 +676,7 @@ impl Index {
                 return Ok(());
             }
             if old.sample.is_some() && src.check_hit(&old).is_err() {
-                let current = src.sample(&old.ranges)?;
+                let current = src.sample(&old.ranges, &old.encoded)?;
                 if old.sample.as_ref() != Some(&current) {
                     // 来源内容已更换，旧名称、勾选和检查结论不可沿用。
                     h.id = old.id;
@@ -687,7 +759,7 @@ impl Index {
             return Ok(());
         }
         if !import && src.raw {
-            h.sample = Some(src.sample(&h.ranges)?)
+            h.sample = Some(src.sample(&h.ranges, &h.encoded)?)
         }
         let id = self.rows.len();
         self.reserve(None, &h, import)?;
@@ -964,6 +1036,15 @@ impl Session {
         })
     }
     pub fn save(&mut self, target: &Target, file: &Path) -> Result<()> {
+        // CLI interruption still needs to persist the last checkpoint.
+        self.save_with_control(target, file, || Ok(()))
+    }
+    pub fn save_with_control(
+        &mut self,
+        target: &Target,
+        file: &Path,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<()> {
         if self.mode == "wps" {
             return Err("WPS 版本请直接另存副本".into());
         }
@@ -987,6 +1068,7 @@ impl Session {
                 }
                 send(&mut input, &meta)?;
                 for h in &self.index.rows {
+                    check()?;
                     send(&mut input, h)?
                 }
                 input.write_all(b"\n")?;
@@ -1087,7 +1169,7 @@ impl Session {
                                 .into()
                         }
                         "index" => "会话候选超出索引上限，请选择分批保存的较小会话。".into(),
-                        _ => error,
+                        _ => format!("会话第 {} 条候选无效：{error}", index.rows.len() + 1).into(),
                     });
                 }
             } else {
@@ -1233,6 +1315,14 @@ impl Session {
                 if row.get("position").is_none() {
                     if let Some(limit) = row["limit"].as_str() {
                         return Err(limit.to_owned().into());
+                    }
+                }
+                if let Some(n) = row["sparse_skipped"].as_u64() {
+                    if lookup {
+                        self.notice =
+                            format!("ext4 路径核对时跳过 {n} 次含空洞、未写入或不完整的映射。");
+                    } else {
+                        point.sparse_skipped = point.sparse_skipped.saturating_add(n);
                     }
                 }
                 if let Some(n) = row["skipped_extents"].as_u64() {
@@ -1944,14 +2034,22 @@ mod tests {
         assert_eq!(h.path_state, "full");
         assert_eq!(h.ext, "txt");
         // 编码区段大小按逻辑长度计算并保留 encoded。
-        let mut h = hit("quick", vec![(100, 80)], vec![(1, 100, 10, 90, 4096)]);
+        let mut h = hit(
+            "quick",
+            vec![(100, 80)],
+            vec![codec::Part(1, 100, 10, 90, 4096, None)],
+        );
         h.path_state = "partial".into();
         assert!(h.valid(&src, false).unwrap());
         assert_eq!(h.size, 90);
         assert_eq!(h.mode, "quick");
         assert_eq!(h.encoded.len(), 1);
         // 非快速模式不接受编码区段。
-        let mut h = hit("deep", vec![(100, 80)], vec![(1, 100, 10, 90, 4096)]);
+        let mut h = hit(
+            "deep",
+            vec![(100, 80)],
+            vec![codec::Part(1, 100, 10, 90, 4096, None)],
+        );
         assert!(h.valid(&src, false).is_err());
         // 越界、重叠、零长度、无效档位与模式。
         for mut h in [
@@ -1968,7 +2066,11 @@ mod tests {
         let mut h = hit("wps", vec![(100, 100)], vec![]);
         assert!(h.valid(&src, false).is_err());
         // 无效编码计划由 codec::size 拒绝。
-        let mut h = hit("quick", vec![(100, 50)], vec![(1, 100, 0, 50, 512)]);
+        let mut h = hit(
+            "quick",
+            vec![(100, 50)],
+            vec![codec::Part(1, 100, 0, 50, 512, None)],
+        );
         assert!(h.valid(&src, false).is_err());
         // 控制字符被清理。
         let mut h = hit("quick", vec![(100, 50)], vec![]);
@@ -2099,7 +2201,7 @@ mod tests {
         assert_eq!(h.lookup_target(v), Some((36, 50)));
         assert_eq!(h.lookup_target(Volume { len: 85, ..v }), None);
         assert_eq!(h.lookup_target(Volume { len: u64::MAX, ..v }), None);
-        h.encoded = vec![(1, 50, 0, 50, 4096)];
+        h.encoded = vec![codec::Part(1, 50, 0, 50, 4096, None)];
         assert_eq!(h.lookup_target(v), None);
         h.encoded.clear();
         let outside = Volume {
@@ -2113,7 +2215,7 @@ mod tests {
         let base = h.cost();
         h.alternates.push("extra".into());
         assert!(h.cost() > base);
-        h.encoded = vec![(1, 50, 0, 50, 4096)];
+        h.encoded = vec![codec::Part(1, 50, 0, 50, 4096, None)];
         assert!(h.cost() > base);
         // 校验后保持有效。
         assert!(h.valid(&src, false).is_ok());

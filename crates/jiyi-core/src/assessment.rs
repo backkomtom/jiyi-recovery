@@ -484,10 +484,11 @@ pub fn run(args: &[String], view: Option<disk::View>) -> Result<()> {
                 Ok((ext, r)) => (ext, r, None),
                 Err(_) => serde_json::from_slice(&line)?,
             };
-        imaging::validate(&ranges, size)?;
         let length: u64 = if let Some(parts) = &plan {
+            imaging::validate_physical(codec::physical(&ranges, parts), size)?;
             codec::size(&ranges, parts)?
         } else {
+            imaging::validate(&ranges, size)?;
             ranges.iter().map(|r| r.1).sum()
         };
         let result = if length > 64 * MIB as u64 {

@@ -365,6 +365,7 @@ fn legacy_office_and_wps_streams_round_trip() {
     table[15..19].copy_from_slice(&512u32.to_le_bytes());
     let mut workbook = vec![9, 8, 4, 0, 0, 6, 5, 0, 3, 2, 14, 0, 1, 0, 1, 0, 0, 0];
     workbook.extend_from_slice(&68000f64.to_le_bytes());
+    workbook.extend_from_slice(&[10, 0, 0, 0]); // BIFF EOF
     let mut slides = vec![15, 0, 232, 3, 12, 0, 0, 0, 0, 0, 160, 15, 4, 0, 0, 0];
     slides.extend("演示".encode_utf16().flat_map(u16::to_le_bytes));
     let cases = [

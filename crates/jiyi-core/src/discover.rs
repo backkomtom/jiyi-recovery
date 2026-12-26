@@ -393,6 +393,16 @@ pub fn search(
             if word(b, 56) == 0xef53 && word(b, 90) > 0 && long(b, 24) <= 2 && long(b, 32) <= 32768
             {
                 let bs = 1024 << long(b, 24);
+                let inode = if long(b, 76) == 0 { 128 } else { word(b, 88) };
+                if long(b, 76) > 1
+                    || long(b, 20) != u64::from(bs == 1024)
+                    || !(1..=8 * bs).contains(&long(b, 32))
+                    || !(1..=8 * bs).contains(&long(b, 40))
+                    || !(128..=bs).contains(&inode)
+                    || !inode.is_power_of_two()
+                {
+                    continue;
+                }
                 let shift = (word(b, 90) * long(b, 32) + long(b, 20)) * bs;
                 if let Some(base) = p.checked_sub(shift).filter(|&a| a >= start) {
                     if let Some((_, h)) = probe::ext_copies(file, base, end - base).next() {

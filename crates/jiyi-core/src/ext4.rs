@@ -63,6 +63,7 @@ struct Fs<'a> {
     inodes: BitmapCache,
     journal: usize,
     seed: Option<u32>,
+    sparse_skipped: std::cell::Cell<u64>,
 }
 const CRC32C_TABLE: [u32; 256] = {
     let mut table = [0; 256];
@@ -241,6 +242,7 @@ impl<'a> Fs<'a> {
             ipg,
             stride,
             groups,
+            sparse_skipped: Default::default(),
             // Free-space carving needs one block bitmap. Metadata scans cache
             // at most 4 MiB each for the two kinds of allocation bitmap.
             blocks: BitmapCache::new(if metadata { count } else { 1 }, bpg),
@@ -281,6 +283,10 @@ impl<'a> Fs<'a> {
             )
             .ok()
     }
+    fn skip_sparse(&self) -> Option<()> {
+        self.sparse_skipped.set(self.sparse_skipped.get() + 1);
+        None
+    }
     fn collect(
         &self,
         node: &[u8],
@@ -313,16 +319,21 @@ impl<'a> Fs<'a> {
                     budget,
                 )?
             } else {
-                let count = u16le(e, 4);
+                // ext4 treats exactly 0x8000 as 32768 initialized blocks.
+                let encoded = u16le(e, 4);
+                let unwritten = encoded > 0x8000;
+                let count = if unwritten { encoded - 0x8000 } else { encoded };
                 let at = le(e, 8) + (u16le(e, 6) << 32);
                 if count == 0
-                    || count > 32768
                     || at == 0
                     || at + count > self.total
                     || out.len() > 16384
-                    || le(e, 0) != *logical_next
+                    || le(e, 0) < *logical_next
                 {
                     return None;
+                }
+                if unwritten || le(e, 0) > *logical_next {
+                    return self.skip_sparse();
                 }
                 out.push((at * self.bs, count * self.bs));
                 *logical_next += count;
@@ -339,7 +350,10 @@ impl<'a> Fs<'a> {
         out: &mut catalog::Runs,
     ) -> Option<()> {
         self.src.budget.probes(1).ok()?;
-        if block == 0 || block >= self.total || seen.len() >= 131072 || !seen.insert(block) {
+        if block == 0 {
+            return self.skip_sparse();
+        }
+        if block >= self.total || seen.len() >= 131072 || !seen.insert(block) {
             return None;
         }
         if depth == 0 {
@@ -396,7 +410,10 @@ impl<'a> Fs<'a> {
             left -= *n
         }
         out.retain(|&(_, n)| n > 0);
-        (left == 0).then_some(out)
+        if left != 0 {
+            self.skip_sparse()?;
+        }
+        Some(out)
     }
 }
 mod journal;
@@ -598,7 +615,12 @@ impl Fs<'_> {
         }
         let block = le(node, 60) + (u16le(node, 58) << 32);
         let count = u16le(node, 56);
-        if block == 0 || block >= self.total || count > 32768 || block + count > self.total {
+        if block == 0
+            || block >= self.total
+            || count == 0
+            || count > 32768
+            || block + count > self.total
+        {
             return None;
         }
         Some((block * self.bs, count * self.bs))
@@ -678,8 +700,11 @@ pub fn recover(src: &Source, action: &str, targets: &HashMap<usize, usize>) -> R
                                 if live || !fs.allocated(at / fs.bs)? {
                                     let block = src.read(at, fs.bs)?;
                                     if live
-                                        || at != base
-                                        || names.check_owner(&block, id, &fs, le(node, 100))
+                                        || if at == blocks_start {
+                                            names.check_owner(&block, id, &fs, le(node, 100))
+                                        } else {
+                                            names.checksum(&block, id, &fs, le(node, 100))
+                                        }
                                     {
                                         // A historical extent identifies an address, not the age of the bytes there.
                                         names.add_block(&block, id, None, &fs)?;
@@ -917,6 +942,9 @@ pub fn recover(src: &Source, action: &str, targets: &HashMap<usize, usize>) -> R
             src.emit(row)?;
         }
     }
+    if fs.sparse_skipped.get() > 0 {
+        src.emit(json!({"position":src.size,"sparse_skipped":fs.sparse_skipped.get()}))?;
+    }
     Ok(())
 }
 
@@ -965,6 +993,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn historical_directory_blocks_are_bound_to_inode_and_generation() {
+        let src = groups(21);
+        let mut fs = Fs::load(&src, true).unwrap();
+        let names = DirectoryIndex::default();
+        let mut block = vec![0; fs.bs];
+        let tail = fs.bs - 12;
+        block[tail..tail + 8].copy_from_slice(&[0, 0, 0, 0, 12, 0, 0, 222]);
+        fs.seed = Some(12);
+        let seed = crc32c(crc32c(12, &15u32.to_le_bytes()), &3u32.to_le_bytes());
+        let sum = crc32c(seed, &block[..tail]);
+        block[tail + 8..].copy_from_slice(&sum.to_le_bytes());
+        assert!(names.checksum(&block, 15, &fs, 3));
+        assert!(!names.checksum(&block, 16, &fs, 3));
+        assert!(!names.checksum(&block, 15, &fs, 4));
+    }
+    #[test]
+    fn sparse_and_unwritten_mappings_are_reported() {
+        let src = groups(21);
+        let fs = Fs::load(&src, true).unwrap();
+        let mut leaf = [0u8; 24];
+        leaf[..2].copy_from_slice(&0xf30au16.to_le_bytes());
+        leaf[2] = 1;
+        leaf[20] = 1;
+        for (start, len) in [(0, 0x8005u16), (3, 1)] {
+            leaf[12] = start;
+            leaf[16..18].copy_from_slice(&len.to_le_bytes());
+            let mut runs = vec![];
+            assert!(fs.collect(&leaf, 0, &mut runs, &mut 0, &mut 1).is_none());
+            assert!(runs.is_empty());
+        }
+        assert_eq!(fs.sparse_skipped.get(), 2);
+    }
     #[test]
     fn extent_progress_is_linear_and_continues_across_leaves() {
         let src = groups(21);

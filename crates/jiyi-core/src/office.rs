@@ -136,15 +136,27 @@ fn xls(b: &[u8]) -> (bool, String, bool) {
     let mut sst = Vec::new();
     let mut i = 0;
     let mut valid = false;
-    while i + 4 <= b.len() && out.len() < 65536 {
+    let mut open = false;
+    while i + 4 <= b.len() {
         let id = u16le(b, i);
         let len = u16le(b, i + 2);
         i += 4;
-        let Some(d) = b.get(i..i + len) else { break };
+        let Some(d) = b.get(i..i + len) else {
+            return (false, out, false);
+        };
         i += len;
         match id {
-            0x2f => return (true, String::new(), true),
-            0x809 | 0x409 | 0x209 => valid = true,
+            0x2f if open => return (true, String::new(), true),
+            0x809 | 0x409 | 0x209 if len >= 4 && !open => open = true,
+            0x809 | 0x409 | 0x209 => return (false, out, false),
+            0x0a if open && len == 0 => {
+                valid = true;
+                open = false;
+            }
+            0x0a => return (false, out, false),
+            0 if !open && len == 0 => (),
+            _ if !open => return (false, out, false),
+            _ if out.len() >= 65536 => continue,
             0x85 if len >= 8 => {
                 if let Some((name, _)) = xl_string(&d[7..], d[6] as usize) {
                     out.push_str(&format!("工作表  {name}\n"))
@@ -192,19 +204,21 @@ fn xls(b: &[u8]) -> (bool, String, bool) {
             _ => {}
         }
     }
-    (valid, out, false)
+    (valid && !open && b[i..].iter().all(|&v| v == 0), out, false)
 }
 fn ppt(b: &[u8], level: u8, out: &mut String) -> bool {
     let mut i = 0;
     let mut valid = false;
-    while i + 8 <= b.len() && out.len() < 65536 {
+    while i + 8 <= b.len() {
         let id = u16le(b, i + 2);
         let end = i + 8 + le(b, i + 4);
-        let Some(d) = b.get(i + 8..end) else { break };
+        let Some(d) = b.get(i + 8..end) else {
+            return false;
+        };
         if matches!(id, 1000 | 1006 | 4085 | 4080) {
             valid = true
         }
-        if matches!(id, 1016 | 1008) {
+        if matches!(id, 1016 | 1008) || out.len() >= 65536 {
             i = end;
             continue;
         }
@@ -216,7 +230,7 @@ fn ppt(b: &[u8], level: u8, out: &mut String) -> bool {
         }
         i = end;
     }
-    valid
+    valid && b[i..].iter().all(|&v| v == 0)
 }
 fn summary(b: &[u8]) -> String {
     let p = le(b, 44);

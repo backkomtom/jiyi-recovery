@@ -309,6 +309,18 @@ fn long_name(parts: &[&[u8]], short: &[u8], deleted: bool) -> Option<String> {
         return None;
     }
     let name = String::from_utf16(&name).ok()?;
+    // Deleted short names lose their first byte. For a generated ASCII
+    // alias the checksum must reconstruct the same leading letter. OEM
+    // aliases for non-ASCII names cannot be compared this way.
+    if deleted
+        && short[..8].contains(&b'~')
+        && name
+            .as_bytes()
+            .first()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric() && !ch.eq_ignore_ascii_case(&first))
+    {
+        return None;
+    }
     valid_name(&name).then_some(name)
 }
 

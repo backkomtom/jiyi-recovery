@@ -178,6 +178,8 @@ impl Volume {
             } else if l.bitlocker {
                 pos / unit
             } else {
+                // dm-crypt plain64 counts 512-byte units even on 4 KiB
+                // LUKS2 volumes (iv_large_sectors is a separate dm option).
                 l.iv + pos / 512
             };
             let tweak = (number as u128).to_le_bytes();
@@ -354,6 +356,26 @@ mod tests {
             assert_eq!(odd, plain[900..1600]);
             assert!(vol.read(&Mem(disk), &mut vec![0; 4097], 0).is_err());
         }
+    }
+
+    #[test]
+    fn luks2_large_sectors_use_dm_crypt_plain64_offsets() {
+        let key = Secret::new((0..32).collect());
+        let xts = Xts128::new(
+            Aes128::new_from_slice(&key[..16]).unwrap(),
+            Aes128::new_from_slice(&key[16..]).unwrap(),
+        );
+        let plain: Vec<_> = (0..12288).map(|i| (i % 251) as u8).collect();
+        let mut disk = plain.clone();
+        for (chunk, number) in disk.chunks_exact_mut(4096).zip([0u128, 8, 16]) {
+            xts.encrypt_sector(chunk, number.to_le_bytes());
+        }
+        let mut geometry = layout(0, 12288, 4096, Mode::Xts, false);
+        geometry.iv = 0;
+        let vol = Volume::new(geometry, key, 12288).unwrap();
+        let mut out = vec![0; 5000];
+        vol.read(&Mem(disk), &mut out, 5000).unwrap();
+        assert_eq!(out, plain[5000..10000]);
     }
 
     #[test]

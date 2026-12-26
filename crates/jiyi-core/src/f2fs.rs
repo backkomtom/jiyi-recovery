@@ -178,8 +178,10 @@ impl<'a> Fs<'a> {
             && le(&b, FOOT + 4) == id
             && le(&b, FOOT + 8) >> 3 == 0
             && matches!(u16le(&b, 0) & 0xf000, 0x4000 | 0x8000)
+            // Linux F2FS stores FADVISE_ENCRYPT_BIT in i_advise. Also
+            // decline unknown layouts carrying the generic encryption flag.
             && b[2] & 0x04 == 0
-            && le(&b, 80) & 4 == 0)
+            && le(&b, 80) & (0x800 | 4) == 0)
             .then_some(b)
     }
     fn walk(
@@ -482,6 +484,25 @@ mod tests {
         dentries(&mut cat, 3, &block, false).unwrap();
         assert!(!cat.link_of(101).unwrap().2);
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn reject_encrypted_or_compressed_inode() {
+        for (advise, flags, accepted) in [
+            (0, 0u32, true),
+            (4, 0, false),
+            (0, 4, false),
+            (0, 0x800, false),
+        ] {
+            let mut b = inode_direct(&[15], 128);
+            b[0..2].copy_from_slice(&0x8000u16.to_le_bytes());
+            b[2] = advise;
+            b[80..84].copy_from_slice(&flags.to_le_bytes());
+            b[FOOT..FOOT + 4].copy_from_slice(&7u32.to_le_bytes());
+            b[FOOT + 4..FOOT + 8].copy_from_slice(&7u32.to_le_bytes());
+            let src = Source::fixture(&b);
+            assert_eq!(test_fs(&src, vec![]).read_inode(7, 0).is_some(), accepted);
+        }
     }
 
     #[test]

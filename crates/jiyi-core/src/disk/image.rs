@@ -222,6 +222,19 @@ impl Image {
             return Err("VHD 尾部或校验异常".into());
         }
         let size = big(&h, 48);
+        if be(&h, 60) == 2
+            && size > 0
+            && size.checked_add(512) == Some(end)
+            && read(f, 0, 512)? == h
+        {
+            return Ok(Self {
+                format: "VHD",
+                size,
+                unit: size,
+                blocks: vec![512],
+                bitmap: 0,
+            });
+        }
         if be(&h, 60) == 2 && size == end && size > 0 {
             return Ok(Self {
                 format: "VHD",
@@ -310,6 +323,19 @@ impl Image {
         if regions.is_empty() {
             return Err("VHDX 区域表校验失败".into());
         }
+        let mut reserved = Vec::new();
+        let log = wide(&head, 72);
+        let log_len = le(&head, 68);
+        if log_len != 0 {
+            if log < MIB
+                || !log.is_multiple_of(MIB)
+                || !log_len.is_multiple_of(MIB)
+                || log_len > len.saturating_sub(log)
+            {
+                return Err("VHDX 日志范围无效".into());
+            }
+            reserved.push((log, log + log_len));
+        }
         let mut bat = (0, 0);
         let mut meta = (0, 0);
         for e in regions[16..].chunks_exact(32).take(le(&regions, 8)) {
@@ -318,6 +344,7 @@ impl Image {
             if p < MIB || !p.is_multiple_of(MIB) || n == 0 || n > len.saturating_sub(p) {
                 return Err("VHDX 区域越界".into());
             }
+            reserved.push((p, p + n));
             match guid(e) {
                 0x2dc27766_f623_4200_9d64_115e9bfd4a08 => bat = (p, n),
                 0x8b7ca206_4790_4b9a_b8fe_575f050f886e => meta = (p, n),
@@ -325,7 +352,8 @@ impl Image {
                 _ => (),
             }
         }
-        if bat.1 == 0 || meta.1 < 65536 || (bat.0 < meta.0 + meta.1 && meta.0 < bat.0 + bat.1) {
+        reserved.sort_unstable();
+        if bat.1 == 0 || meta.1 < 65536 || reserved.windows(2).any(|pair| pair[0].1 > pair[1].0) {
             return Err("VHDX 映射与元数据区域异常".into());
         }
         let m = read(f, meta.0, 65536)?;
@@ -371,10 +399,15 @@ impl Image {
         for i in 0..count {
             let entry = wide(&table, (i + i / ratio) * 8);
             let p = entry & !(MIB - 1);
-            let outside = |(a, l)| p >= a + l || p + unit <= a;
+            let next = reserved.partition_point(|&(_, end)| end <= p);
             blocks.push(match entry & 7 {
                 0 | 2 | 3 => HOLE,
-                6 if p >= MIB && unit <= len.saturating_sub(p) && outside(bat) && outside(meta) => {
+                6 if p >= MIB
+                    && unit <= len.saturating_sub(p)
+                    && reserved
+                        .get(next)
+                        .is_none_or(|&(start, _)| p + unit <= start) =>
+                {
                     p
                 }
                 _ => return Err("VHDX 数据块越界、未定义或仅部分存在".into()),

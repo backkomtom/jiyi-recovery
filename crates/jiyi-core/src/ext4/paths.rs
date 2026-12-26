@@ -35,6 +35,7 @@ pub(super) struct DirectoryIndex {
     history: BTreeMap<(usize, Tx), Vec<Link>>,
     owners: BTreeMap<(usize, Tx), usize>,
     historical_count: usize,
+    name_bytes: usize,
 }
 
 pub(super) struct PathInfo {
@@ -204,6 +205,9 @@ impl DirectoryIndex {
             {
                 continue;
             }
+            if self.name_bytes + 2 * (len + std::mem::size_of::<Link>()) > 192 * MIB {
+                return Err(io::Error::other("ext4 目录名索引达到内存上限"));
+            }
             let active = fs.live(id)?;
             let item = Link {
                 parent,
@@ -221,6 +225,7 @@ impl DirectoryIndex {
                             .iter()
                             .any(|old| old.parent == parent && old.name == item.name)
                     {
+                        self.name_bytes += len + std::mem::size_of::<Link>();
                         entries.push(item.clone());
                         self.historical_count += 1;
                     }
@@ -238,6 +243,7 @@ impl DirectoryIndex {
                     *existing = item;
                 }
             } else if links.len() < 16 {
+                self.name_bytes += len + std::mem::size_of::<Link>();
                 self.count += 1;
                 links.push(item);
             } else {

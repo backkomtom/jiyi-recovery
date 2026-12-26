@@ -650,20 +650,7 @@ impl Source {
         #[cfg(not(target_os = "linux"))]
         let risk = "";
         #[cfg(target_os = "linux")]
-        let risk = {
-            let mut risk = "";
-            for m in self
-                .media
-                .iter()
-                .filter(|m| m.meta.file_type().is_block_device())
-            {
-                let warning = linux::risk(m.meta.rdev(), meta.dev(), image)?;
-                if !warning.is_empty() {
-                    risk = warning
-                }
-            }
-            risk
-        };
+        let risk = linux::risk(&self.media, meta.dev(), image)?;
         Ok(Target {
             dir,
             risk,

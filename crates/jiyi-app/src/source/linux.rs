@@ -11,36 +11,42 @@ fn node(dev: u64) -> Result<PathBuf> {
     ))
     .canonicalize()?)
 }
-fn mapping(
-    dev: u64,
-    depth: usize,
-    devices: &mut HashSet<u64>,
-    disks: &mut HashSet<PathBuf>,
-) -> Result<()> {
+#[derive(Default)]
+struct Mapping {
+    devices: HashSet<u64>,
+    disks: HashSet<PathBuf>,
+    backing: HashSet<(u64, u64)>,
+}
+fn mapping(dev: u64, depth: usize, map: &mut Mapping) -> Result<()> {
     if depth > 12 {
         return Err("映射过深".into());
     }
-    if !devices.insert(dev) {
+    if !map.devices.insert(dev) {
         return Ok(());
     }
     let mut n = node(dev)?;
-    if n.join("partition").exists() {
+    if n.join("partition").try_exists()? {
         n.pop();
-        devices.insert(dev_number(&n)?);
+        map.devices.insert(dev_number(&n)?);
     }
-    if let Ok(back) = fs::read_to_string(n.join("loop/backing_file")) {
-        return mapping(fs::metadata(back.trim())?.dev(), depth + 1, devices, disks);
+    if n.join("loop").try_exists()? {
+        use std::os::unix::ffi::OsStrExt;
+        let path = fs::read(n.join("loop/backing_file"))?;
+        let path = std::ffi::OsStr::from_bytes(path.strip_suffix(b"\n").unwrap_or(&path));
+        let meta = fs::metadata(path)?;
+        map.backing.insert((meta.dev(), meta.ino()));
+        return mapping(meta.dev(), depth + 1, map);
     }
     let mut child = false;
     for entry in fs::read_dir(n.join("slaves"))? {
         child = true;
-        mapping(dev_number(&entry?.path())?, depth + 1, devices, disks)?
+        mapping(dev_number(&entry?.path())?, depth + 1, map)?
     }
     if !child {
         if n.starts_with("/sys/devices/virtual") {
             return Err("虚拟磁盘映射未知".into());
         }
-        disks.insert(n);
+        map.disks.insert(n);
     }
     Ok(())
 }
@@ -49,23 +55,63 @@ fn dev_number(n: &Path) -> Result<u64> {
     let (a, b) = s.trim().split_once(':').ok_or("无设备号")?;
     Ok(libc::makedev(a.parse()?, b.parse()?))
 }
-pub fn risk(source: u64, dest: u64, image: bool) -> Result<&'static str> {
-    let (mut a, mut b, mut tree) = (HashSet::new(), HashSet::new(), HashSet::new());
-    let known = mapping(dest, 0, &mut tree, &mut b).is_ok();
-    if image && (!known || tree.contains(&source)) {
-        return Err("镜像可能包含正在写入的文件，请将镜像保存到另一块物理磁盘".into());
+fn block_risk(
+    source: u64,
+    dest: u64,
+    image: bool,
+    same_disk: Option<bool>,
+) -> Result<&'static str> {
+    if image && (source == dest || same_disk != Some(false)) {
+        return Err("无法确认来源与目标物理磁盘相互独立，请将镜像保存到另一块物理磁盘".into());
     }
-    if source == dest {
-        return Ok("来源与目标位于同一分区");
-    }
-    if !known || mapping(source, 0, &mut HashSet::new(), &mut a).is_err() {
-        return Ok("无法确认目标与来源是否位于同一物理磁盘");
-    }
-    Ok(if a.is_disjoint(&b) {
-        ""
+    Ok(if source == dest {
+        "来源与目标位于同一分区"
     } else {
-        "来源与目标位于同一物理磁盘"
+        match same_disk {
+            None => "无法确认目标与来源是否位于同一物理磁盘",
+            Some(true) => "来源与目标位于同一物理磁盘",
+            Some(false) => "",
+        }
     })
+}
+impl Mapping {
+    fn shares_disk(&self, other: &Self) -> Option<bool> {
+        if self.disks.is_empty() || other.disks.is_empty() {
+            return None;
+        }
+        Some(!self.disks.is_disjoint(&other.disks))
+    }
+}
+pub(super) fn risk(media: &[Medium], dest: u64, image: bool) -> Result<&'static str> {
+    if media.is_empty() {
+        return Ok("");
+    }
+    let mut target = Mapping::default();
+    let known = mapping(dest, 0, &mut target).is_ok();
+    let mut risk = "";
+    for m in media {
+        if m.meta.file_type().is_block_device() {
+            let source = m.meta.rdev();
+            let mut origin = Mapping::default();
+            let same = if known && mapping(source, 0, &mut origin).is_ok() {
+                origin.shares_disk(&target)
+            } else {
+                None
+            };
+            let warning = block_risk(source, dest, image, same)?;
+            if !warning.is_empty() {
+                risk = warning;
+            }
+        } else if target.backing.contains(&(m.meta.dev(), m.meta.ino())) {
+            // The loop device can be identified even when the backing
+            // filesystem itself has no corresponding sysfs block node.
+            if image {
+                return Err("镜像目标位于来源镜像的挂载内，请另选磁盘".into());
+            }
+            risk = "目标位于来源镜像的挂载内，写入可能改变来源";
+        }
+    }
+    Ok(risk)
 }
 #[cfg(target_env = "gnu")]
 pub(super) fn is_writable(dev: u64) -> Result<bool> {
@@ -118,7 +164,7 @@ pub fn info(file: &File) -> Result<(u64, bool, Option<String>, Option<String>)> 
     }
     let mut n = node(file.metadata()?.rdev())?;
     let rw = mounted(&n)?;
-    if n.join("partition").exists() {
+    if n.join("partition").try_exists()? {
         n.pop();
     }
     let seq = fs::read_to_string(n.join("diskseq")).ok();
@@ -385,4 +431,28 @@ fn udisks(path: &Path) -> Result<File> {
 #[cfg(not(target_env = "gnu"))]
 fn udisks(_: &Path) -> Result<File> {
     Err("需要 UDisks2".into())
+}
+
+#[cfg(test)]
+mod risk_tests {
+    use super::*;
+    #[test]
+    fn imaging_requires_proven_separate_disks() {
+        let mut a = Mapping::default();
+        let mut b = Mapping::default();
+        assert!(block_risk(1, 1, true, Some(false)).is_err());
+        assert!(block_risk(1, 2, true, a.shares_disk(&b)).is_err());
+        a.disks.insert("sda".into());
+        assert!(block_risk(1, 2, true, b.shares_disk(&a)).is_err());
+        b.disks.insert("sda".into());
+        assert!(block_risk(1, 2, true, a.shares_disk(&b)).is_err());
+        b.disks.insert("sdb".into());
+        assert!(block_risk(1, 3, true, a.shares_disk(&b)).is_err());
+        assert!(!block_risk(1, 3, false, a.shares_disk(&b))
+            .unwrap()
+            .is_empty());
+        assert!(!block_risk(1, 3, false, None).unwrap().is_empty());
+        b.disks.remove(Path::new("sda"));
+        assert_eq!(block_risk(1, 3, true, a.shares_disk(&b)).unwrap(), "");
+    }
 }

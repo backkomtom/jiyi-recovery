@@ -13,7 +13,10 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::Value;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
-use std::io;
+use std::{
+    io,
+    time::{Duration, Instant},
+};
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
 fn bad() -> io::Error {
@@ -48,15 +51,71 @@ fn digest(name: &str, data: &[u8]) -> io::Result<Secret> {
         _ => return Err(bad()),
     })
 }
-fn derive(hash: &str, pwd: &[u8], salt: &[u8], iters: u32, n: usize) -> io::Result<Secret> {
-    if iters > 4_000_000 {
-        return Err(io::Error::other(
-            "LUKS PBKDF2 迭代次数超过单次 400 万次的读取预算",
-        ));
+// The selected keyslot and volume-key digest share one PBKDF2 budget.
+// Only the two PBKDF2 calls and their calibration are charged, never disk I/O.
+const SAMPLE_ROUNDS: u32 = 8192;
+const MAX_ROUNDS: u32 = 20_000_000;
+pub const PBKDF2_TIME_ERROR: &str =
+    "LUKS PBKDF2 预计超出本机单次解锁的 6 秒计算预算。可在系统负载较低时重试。";
+pub const PBKDF2_LIMIT_ERROR: &str = "LUKS PBKDF2 迭代次数超过单次派生 2000 万次的上限。";
+
+struct Pbkdf2Budget {
+    remaining: Duration,
+}
+
+impl Pbkdf2Budget {
+    fn new() -> Self {
+        Self {
+            remaining: Duration::from_secs(6),
+        }
     }
-    if iters == 0 || !(8..=128).contains(&salt.len()) || !(1..=64).contains(&n) {
-        return Err(bad());
+
+    fn charge(&mut self, elapsed: Duration) {
+        self.remaining = self.remaining.saturating_sub(elapsed);
     }
+
+    fn fits(&self, sample: Duration, rounds: u32) -> bool {
+        !sample.is_zero()
+            && sample.as_nanos() * u128::from(rounds)
+                <= self.remaining.as_nanos() * u128::from(SAMPLE_ROUNDS)
+    }
+
+    fn derive(
+        &mut self,
+        hash: &str,
+        pwd: &[u8],
+        salt: &[u8],
+        iters: u32,
+        n: usize,
+    ) -> io::Result<Secret> {
+        if iters == 0 || !(8..=128).contains(&salt.len()) || !(1..=64).contains(&n) {
+            return Err(bad());
+        }
+        if iters > MAX_ROUNDS {
+            return Err(io::Error::other(PBKDF2_LIMIT_ERROR));
+        }
+        if self.remaining.is_zero() {
+            return Err(io::Error::other(PBKDF2_TIME_ERROR));
+        }
+        if iters > SAMPLE_ROUNDS {
+            // Match hash and output length with public inputs. The library runs
+            // each derivation to completion, so this is a preflight estimate.
+            let start = Instant::now();
+            derive_exact(hash, b"jiyi calibration", &[0; 32], SAMPLE_ROUNDS, n)?;
+            let sample = start.elapsed();
+            self.charge(sample);
+            if !self.fits(sample, iters) {
+                return Err(io::Error::other(PBKDF2_TIME_ERROR));
+            }
+        }
+        let start = Instant::now();
+        let result = derive_exact(hash, pwd, salt, iters, n);
+        self.charge(start.elapsed());
+        result
+    }
+}
+
+fn derive_exact(hash: &str, pwd: &[u8], salt: &[u8], iters: u32, n: usize) -> io::Result<Secret> {
     let mut out = Zeroizing::new(vec![0; n]);
     use pbkdf2::pbkdf2_hmac;
     match hash {
@@ -67,10 +126,10 @@ fn derive(hash: &str, pwd: &[u8], salt: &[u8], iters: u32, n: usize) -> io::Resu
     }
     Ok(out)
 }
-fn kdf(k: &Value, pwd: &[u8], size: usize) -> io::Result<Secret> {
+fn kdf(budget: &mut Pbkdf2Budget, k: &Value, pwd: &[u8], size: usize) -> io::Result<Secret> {
     let salt = decode(&k["salt"])?;
     match string(k, "type")? {
-        "pbkdf2" => derive(string(k, "hash")?, pwd, &salt, num(k, "iterations")?, size),
+        "pbkdf2" => budget.derive(string(k, "hash")?, pwd, &salt, num(k, "iterations")?, size),
         kind @ ("argon2i" | "argon2id") => {
             use argon2::{Algorithm, Argon2, Block, Params, Version};
             let mem = num(k, "memory")?;
@@ -264,6 +323,7 @@ pub fn unlock(
     let mut size = len - info.offset;
     let mut iv = 0;
     let mut bound = info.offset;
+    let mut budget = Pbkdf2Budget::new();
     let (start, n, stripes, af, area_mode, derived, hash, salt, rounds, expected) =
         if info.version == 1 {
             let s = &bin[208 + slot as usize * 48..];
@@ -275,7 +335,7 @@ pub fn unlock(
                 be32(s, 44),
                 hash,
                 mode,
-                derive(hash, password, &s[8..40], be32(s, 4) as u32, n)?,
+                budget.derive(hash, password, &s[8..40], be32(s, 4) as u32, n)?,
                 hash,
                 bin[132..164].to_vec(),
                 be32(&bin, 164) as u32,
@@ -326,7 +386,7 @@ pub fn unlock(
                 num(&k["af"], "stripes")? as usize,
                 string(&k["af"], "hash")?,
                 Mode::luks(string(a, "encryption")?).ok_or_else(bad)?,
-                kdf(&k["kdf"], password, m)?,
+                kdf(&mut budget, &k["kdf"], password, m)?,
                 string(d, "hash")?,
                 decode(&d["salt"])?,
                 num(d, "iterations")?,
@@ -360,7 +420,7 @@ pub fn unlock(
     let mut raw = Zeroizing::new(vec![0; amount]);
     key_area.read(r, &mut raw, 0)?;
     let key = merge(&raw, af, stripes, n)?;
-    let check = derive(hash, &key, &salt, rounds, expected.len())?;
+    let check = budget.derive(hash, &key, &salt, rounds, expected.len())?;
     if !bool::from(check.ct_eq(&expected)) {
         return Err(io::Error::other("无法验证所选 LUKS 密钥槽"));
     }
@@ -388,9 +448,38 @@ mod tests {
 
     #[test]
     fn rejects_excessive_work_before_derivation() {
-        let err = derive("sha256", b"test", &[0; 16], 4_000_001, 32).unwrap_err();
-        assert!(err.to_string().contains("400 万"));
-        assert!(derive("sha256", b"test", &[0; 16], 0, 32).is_err());
+        let mut budget = Pbkdf2Budget::new();
+        let err = budget
+            .derive("sha256", b"test", &[0; 16], MAX_ROUNDS + 1, 32)
+            .unwrap_err();
+        assert_eq!(err.to_string(), PBKDF2_LIMIT_ERROR);
+        assert!(budget.derive("sha256", b"test", &[0; 16], 0, 32).is_err());
+    }
+
+    #[test]
+    fn pbkdf2_budget_adapts_to_speed_and_charges_both_stages() {
+        let mut budget = Pbkdf2Budget::new();
+        let fast = Duration::from_millis(4);
+        assert!(budget.fits(fast, 5_000_000));
+        assert!(!budget.fits(Duration::from_millis(20), 3_000_000));
+        assert!(!budget.fits(Duration::ZERO, MAX_ROUNDS));
+        budget.charge(Duration::from_secs(4));
+        assert!(!budget.fits(fast, 5_000_000));
+        budget.charge(Duration::from_secs(3));
+        let err = budget
+            .derive("sha256", b"test", &[0; 16], 10, 32)
+            .unwrap_err();
+        assert_eq!(err.to_string(), PBKDF2_TIME_ERROR);
+    }
+
+    #[test]
+    fn calibration_preserves_volume_parameters() {
+        let salt = [3; 32];
+        let rounds = SAMPLE_ROUNDS + 1;
+        let derived = Pbkdf2Budget::new()
+            .derive("sha256", b"test", &salt, rounds, 32)
+            .unwrap();
+        assert_eq!(*derived, pbkdf2_sha256(b"test", &salt, rounds, 32));
     }
 
     struct Mem(Vec<u8>);

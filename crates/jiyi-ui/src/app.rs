@@ -1229,8 +1229,10 @@ impl App {
             "来源已变化或与原记录不符。请核对设备、镜像或会话后重新选择。"
         } else if raw.contains("签名") || raw.contains("摘要") {
             "签名或摘要校验未通过。请核对文件来源和完整性。"
-        } else if raw.starts_with("LUKS PBKDF2 迭代次数超过") {
-            "该卷的 PBKDF2 迭代次数超过单次 400 万次的读取预算，无法在辑佚中打开。"
+        } else if raw.starts_with(core::luks::PBKDF2_TIME_ERROR) {
+            core::luks::PBKDF2_TIME_ERROR
+        } else if raw.starts_with(core::luks::PBKDF2_LIMIT_ERROR) {
+            core::luks::PBKDF2_LIMIT_ERROR
         } else if raw.contains("口令") || raw.contains("密码") || raw.contains("解锁") {
             "解锁未完成。请核对所选卷、密钥槽和口令。"
         } else if raw.contains("No space left") || raw.contains("空间不足") {

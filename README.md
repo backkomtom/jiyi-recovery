@@ -237,7 +237,7 @@ tar -xzf jiyi-live_0.1.1_amd64-arm64-loong64-mips64el-mips64.tar.gz
 | 来源与镜像 | 整盘、分区、原始镜像、VHD、VHDX、VDI、VMDK。普通镜像支持全量回读校验；容错镜像记录未读区间、重试与续作信息。 |
 | 文件系统 | ext2/3/4、NTFS、FAT12/16/32、exFAT、HFS+/HFSX、未加密 APFS、XFS v4/v5、F2FS、单设备 SINGLE/DUP 的 Btrfs，支持部分压缩区段。 |
 | 扫描与续作 | 八类恢复场景，目录快扫、ext4 空闲块深扫与全区域深扫。支持断点、分批、补扫、补找原名，以及部分文档和视频的碎片重组。`jiyi-recover formats` 列出当前深扫格式。 |
-| 组合来源 | 只读 RAID 0/1/5/6/10、线性卷、Linux MD 0.90/1.x 和 LVM2 linear/striped。可使用本人持有的有效凭据打开受支持的 LUKS1/2、BitLocker v2 卷。LUKS 每次 PBKDF2 派生最多支持 400 万次迭代。 |
+| 组合来源 | 只读 RAID 0/1/5/6/10、线性卷、Linux MD 0.90/1.x 和 LVM2 linear/striped。可使用本人持有的有效凭据打开受支持的 LUKS1/2、BitLocker v2 卷。LUKS 按本机速度预估 PBKDF2 耗时。一次解锁中，密钥槽和卷密钥校验共用 6 秒 PBKDF2 计算预算，单次派生上限为 2000 万次。计算开始后若系统负载变化，实际耗时可能超过预估。 |
 | 文件与版本 | 文件类型树、原目录树、历史名称、正文、缩略图、十六进制与结构检查。可单独读取 WPS 本地历史备份，比较文档版本并另存。 |
 | 报告与校验 | 恢复时生成 `report.html`、`manifest.json` 和副本，可另存可读取的 Office 内部流。单独导出报告时还生成 `directory.html`。用 SHA-256 和 SM3 核对副本。 |
 

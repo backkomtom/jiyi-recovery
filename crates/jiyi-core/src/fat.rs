@@ -273,7 +273,7 @@ fn valid_name(name: &str) -> bool {
             .any(|c| c.is_control() || c == '/' || c == '\\')
 }
 
-fn long_name(parts: &[&[u8]], short: &[u8], deleted: bool) -> Option<String> {
+fn long_name(parts: &[&[u8]], short: &[u8], deleted: bool) -> Option<(String, bool)> {
     if parts.is_empty() || parts.len() > 20 {
         return None;
     }
@@ -300,7 +300,7 @@ fn long_name(parts: &[&[u8]], short: &[u8], deleted: bool) -> Option<String> {
         return None;
     }
     if let Some(end) = name.iter().position(|v| *v == 0) {
-        if name[end + 1..].iter().any(|&v| v != 0xffff) {
+        if end < name.len() - 13 || name[end + 1..].iter().any(|&v| v != 0xffff) {
             return None;
         }
         name.truncate(end);
@@ -309,19 +309,39 @@ fn long_name(parts: &[&[u8]], short: &[u8], deleted: bool) -> Option<String> {
         return None;
     }
     let name = String::from_utf16(&name).ok()?;
-    // Deleted short names lose their first byte. For a generated ASCII
-    // alias the checksum must reconstruct the same leading letter. OEM
-    // aliases for non-ASCII names cannot be compared this way.
-    if deleted
-        && short[..8].contains(&b'~')
-        && name
-            .as_bytes()
-            .first()
-            .is_some_and(|ch| ch.is_ascii_alphanumeric() && !ch.eq_ignore_ascii_case(&first))
+    if !valid_name(&name) {
+        return None;
+    }
+    if !deleted {
+        return Some((name, false));
+    }
+    // The checksum alone always yields a first byte. Cross-check independent
+    // evidence, including aliases without a numeric suffix. OEM case folding
+    // and transliteration depend on the missing code page.
+    if first != 5 && (first <= b' ' || br"*+,./:;<=>?[\]|".contains(&first) || first == b'"') {
+        return None;
+    }
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
+    let initial = stem
+        .as_bytes()
+        .first()
+        .filter(|ch| ch.is_ascii_alphanumeric());
+    if initial.is_some_and(|ch| !ch.eq_ignore_ascii_case(&first)) {
+        return None;
+    }
+    let plain_ext = ext.bytes().all(|ch| ch.is_ascii_alphanumeric());
+    // Hand-assigned short names of non-ASCII files may even use a different
+    // extension. Keep the long name with partial confidence in that case.
+    if initial.is_some()
+        && plain_ext
+        && !short[8..11]
+            .trim_ascii_end()
+            .eq_ignore_ascii_case(&ext.as_bytes()[..ext.len().min(3)])
     {
         return None;
     }
-    valid_name(&name).then_some(name)
+    let uncertain = initial.is_none() || !plain_ext || !short[1..11].is_ascii();
+    Some((name, uncertain))
 }
 
 fn fat_entry(e: &[u8], parts: &[&[u8]]) -> Option<Entry> {
@@ -329,17 +349,19 @@ fn fat_entry(e: &[u8], parts: &[&[u8]]) -> Option<Entry> {
         return None;
     }
     let deleted = e[0] == 0xe5;
-    let mut partial = false;
-    let name = if let Some(name) = long_name(parts, e, deleted) {
-        name
+    let (name, partial) = if let Some(long) = long_name(parts, e, deleted) {
+        long
     } else {
         let mut short = e[..11].to_vec();
         if deleted {
             short[0] = b'_';
-            partial = true;
         }
-        if !short.is_ascii() {
-            return None;
+        // Keep a recoverable entry even if the original OEM code page is unknown.
+        let partial = deleted || !short.is_ascii();
+        for byte in &mut short {
+            if !byte.is_ascii() {
+                *byte = b'_';
+            }
         }
         let mut name = std::str::from_utf8(&short[..8]).ok()?.trim_end().to_owned();
         let mut extension = std::str::from_utf8(&short[8..]).ok()?.trim_end().to_owned();
@@ -353,7 +375,7 @@ fn fat_entry(e: &[u8], parts: &[&[u8]]) -> Option<Entry> {
             name.push('.');
             name.push_str(&extension);
         }
-        name
+        (name, partial)
     };
     Some(Entry {
         name,
@@ -509,7 +531,7 @@ pub fn recover(
             }
             .to_owned();
             if e.partial || partial {
-                why.push_str(" · 短文件名首字节已丢失，用下划线占位");
+                why.push_str(" · 路径中有名称无法完整核对，缺失或无法解码的短名字符用下划线占位");
             }
             if e.deleted {
                 why.push_str(" · 簇未分配，按连续位置读取，请复核内容");
@@ -543,6 +565,53 @@ pub fn recover(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn named_entry(alias: &[u8; 11], name: &str, deleted: bool) -> Entry {
+        let mut pair = [0u8; 64];
+        let (long, short) = pair.split_at_mut(32);
+        short[..11].copy_from_slice(alias);
+        long[0] = 0x41;
+        long[11] = 15;
+        long[13] = alias
+            .iter()
+            .fold(0u8, |sum, byte| sum.rotate_right(1).wrapping_add(*byte));
+        let mut units = name.encode_utf16().chain([0]);
+        for index in [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30] {
+            long[index..index + 2].copy_from_slice(&units.next().unwrap_or(0xffff).to_le_bytes());
+        }
+        if deleted {
+            long[0] = 0xe5;
+            short[0] = 0xe5;
+        }
+        let entry = entries(&pair, false).next().unwrap();
+        entry
+    }
+
+    #[test]
+    fn deleted_aliases_need_independent_name_evidence() {
+        let alias = b"FILE    TXT";
+        for stale in ["mile.txt", "file.png"] {
+            let entry = named_entry(alias, stale, true);
+            assert_eq!(entry.name, "_ILE.TXT");
+            assert!(entry.partial);
+        }
+        assert_eq!(
+            named_entry(b"FILE~1  TXT", "mile.txt", true).name,
+            "_ILE~1.TXT"
+        );
+        let entry = named_entry(alias, "File.txt", true);
+        assert_eq!(entry.name, "File.txt");
+        assert!(!entry.partial);
+        let entry = named_entry(b"REPORT00DAT", "中文.txt", true);
+        assert_eq!(entry.name, "中文.txt");
+        assert!(entry.partial);
+        assert!(!named_entry(alias, "中文.txt", false).partial);
+        assert!(named_entry(b"F\x81LE    TXT", "File.txt", true).partial);
+        assert_eq!(
+            named_entry(b"F\x81LE    TXT", "mile.txt", true).name,
+            "__LE.TXT"
+        );
+    }
 
     fn image() -> Vec<u8> {
         let mut data = vec![0; 8192 * 512];

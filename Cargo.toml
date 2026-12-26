@@ -27,3 +27,5 @@ panic = "unwind"
 [patch.crates-io]
 # 允许通过 JIYI_GL_API=egl|glx 选择 OpenGL 接口，规避部分显卡驱动上的 GLX 崩溃
 glutin-winit = { path = "vendor/glutin-winit" }
+# atspi-common 的构建依赖仍锁定 zbus_xml 4；上游兼容新版 quick-xml 后移除此补丁。
+zbus_xml = { path = "vendor/zbus_xml" }

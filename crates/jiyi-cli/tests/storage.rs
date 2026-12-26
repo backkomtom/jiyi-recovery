@@ -443,6 +443,8 @@ fn fat_gpt_quick_scan_restores_named_file() {
             let sess = format!("fat-{bits}-{sector}.jiyi");
             let rows = d.call(&["scan", "test.img", "--mode", "quick", "-s", &sess], true);
             let hit = rows.iter().find(|r| r["ext"] == "gpx").unwrap();
+            assert_eq!(hit["path_state"], "partial");
+            assert_eq!(hit["grade"], "C");
             let got = hit["name"].as_str().unwrap();
             assert!(
                 got.ends_with(&format!("PROJECT/{name}")),

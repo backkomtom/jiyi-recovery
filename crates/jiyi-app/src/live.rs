@@ -207,7 +207,7 @@ impl SearchCache {
             for (i, h) in index.rows.iter().enumerate().skip(self.scanned) {
                 if i.is_multiple_of(4096) {
                     if control.stopping() {
-                        return Err("任务已停止".into());
+                        return Err(TaskStopped.into());
                     }
                     if std::time::Instant::now() >= deadline {
                         return Err("匹配范围较大，请缩小搜索范围或稍候重试。".into());
@@ -349,13 +349,13 @@ impl Observer {
                 if matches!(req, Request::Finish) {
                     self.finish = true
                 } else if self.control.stopping() {
-                    return Err("任务已停止".into());
+                    return Err(TaskStopped.into());
                 } else {
                     serve(req, src, index, &mut self.search, &self.control)
                 }
             }
             match self.control.snapshot().status {
-                Status::Stopping => return Err("任务已停止".into()),
+                Status::Stopping => return Err(TaskStopped.into()),
                 Status::Paused => std::thread::sleep(std::time::Duration::from_millis(20)),
                 _ => return Ok(()),
             }

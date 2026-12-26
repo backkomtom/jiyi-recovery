@@ -202,13 +202,7 @@ fn rescue(src: &mut Source, out: &File, map: &Path, resume: Option<Resume>) -> R
         Ok(())
     })();
     m.checkpoint(out, map)?;
-    if let Err(e) = result {
-        return Err(format!(
-            "{e}。保留未完成镜像与续作记录，可从原来源继续。\n{}",
-            map.display()
-        )
-        .into());
-    }
+    result?;
     Ok(m.sha256)
 }
 pub fn image(
@@ -252,9 +246,16 @@ pub fn image(
         }
     };
     if rescue_mode {
-        let hash = rescue(src, &out, &map, resume)?;
-        verify_image(&out, &temp, src.size, &hash)
-            .map_err(|e| format!("{e}。保留容错镜像和续作记录：{}", map.display()))?;
+        let hash = rescue(src, &out, &map, resume).map_err(|cause| OutputError {
+            path: map.clone(),
+            message: "容错镜像未完成，请检查续作记录",
+            cause,
+        })?;
+        verify_image(&out, &temp, src.size, &hash).map_err(|cause| OutputError {
+            path: map.clone(),
+            message: "保留容错镜像和续作记录",
+            cause,
+        })?;
         stable(src)?;
         publish(&temp, &path)?;
         fs::remove_file(map)?;

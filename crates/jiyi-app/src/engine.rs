@@ -192,6 +192,44 @@ impl Process {
     pub fn spawn(cmd: &mut Command) -> Result<Self> {
         Ok(Self(cmd.spawn()?))
     }
+    // Wait for a system helper without blocking cancellation. The Process guard
+    // kills and reaps on all early returns, before scoped pipe readers join.
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn wait_helper(mut self) -> Result<std::process::Output> {
+        fn read_pipe(pipe: Option<impl Read>) -> Result<Vec<u8>> {
+            let mut bytes = Vec::new();
+            if let Some(reader) = pipe {
+                reader.take(8 * MIB + 1).read_to_end(&mut bytes)?;
+                if bytes.len() > (8 * MIB) as usize {
+                    return Err("系统工具输出超过 8 MiB".into());
+                }
+            }
+            Ok(bytes)
+        }
+        std::thread::scope(move |scope| {
+            let stdout = self.0.stdout.take();
+            let stderr = self.0.stderr.take();
+            let out = scope.spawn(move || read_pipe(stdout));
+            let err = scope.spawn(move || read_pipe(stderr));
+            let start = Instant::now();
+            let status = loop {
+                running()?;
+                if let Some(status) = self.0.try_wait()? {
+                    break status;
+                }
+                if start.elapsed() >= Duration::from_secs(120) {
+                    return Err("等待系统工具超时，请检查授权和设备连接".into());
+                }
+                std::thread::sleep(Duration::from_millis(80));
+            };
+            Ok(std::process::Output {
+                status,
+                stdout: out.join().map_err(|_| "读取系统工具输出失败")??,
+                stderr: err.join().map_err(|_| "读取系统工具错误信息失败")??,
+            })
+        })
+    }
+
     pub fn output(&mut self) -> BufReader<ChildStdout> {
         BufReader::new(self.0.stdout.take().expect("stdout pipe"))
     }
@@ -284,7 +322,7 @@ impl Process {
         }
         if let Some(c) = control {
             if c.stopping() {
-                return Err("任务已停止".into());
+                return Err(TaskStopped.into());
             }
         } else {
             running()?
@@ -322,4 +360,18 @@ pub fn json_input(action: &str, data: &[u8]) -> Result<Value> {
     proc.finish()?;
     sent?;
     Ok(serde_json::from_slice(&buf)?)
+}
+
+#[test]
+fn helper_wait_drains_output_and_reaps_on_stop() -> Result<()> {
+    let echo = Process::spawn(Command::new("/bin/echo").arg("ok").stdout(Stdio::piped()))?;
+    assert_eq!(echo.wait_helper()?.stdout, b"ok\n");
+    let sleep = Process::spawn(Command::new("/bin/sleep").arg("5").stdout(Stdio::piped()))?;
+    let started = Instant::now();
+    request_stop();
+    let result = sleep.wait_helper();
+    reset_control();
+    assert!(is_stopped_error(result.unwrap_err().as_ref()));
+    assert!(started.elapsed() < Duration::from_secs(3));
+    Ok(())
 }

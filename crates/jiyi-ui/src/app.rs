@@ -1229,6 +1229,8 @@ impl App {
             "来源已变化或与原记录不符。请核对设备、镜像或会话后重新选择。"
         } else if raw.contains("签名") || raw.contains("摘要") {
             "签名或摘要校验未通过。请核对文件来源和完整性。"
+        } else if raw.starts_with("LUKS PBKDF2 迭代次数超过") {
+            "该卷的 PBKDF2 迭代次数超过单次 400 万次的读取预算，无法在辑佚中打开。"
         } else if raw.contains("口令") || raw.contains("密码") || raw.contains("解锁") {
             "解锁未完成。请核对所选卷、密钥槽和口令。"
         } else if raw.contains("No space left") || raw.contains("空间不足") {
@@ -1244,8 +1246,6 @@ impl App {
             "读取数据时出现错误。请检查设备连接及介质状态。"
         } else if raw.contains("会话") {
             "会话处理失败。请核对文件版本、完整性和对应的来源。"
-        } else if raw.contains("已停止") {
-            "任务已停止。"
         } else {
             "请核对所选文件、设备和操作条件后重试。需要详细原因时，可在运行日志中开启原始异常信息。"
         };
@@ -1307,11 +1307,14 @@ impl App {
         if matches!(kind, ModalKind::Guide) {
             self.guide_step = 0;
         }
-        self.modal = Some(ModalState {
+        let replaced = self.modal.replace(ModalState {
             kind,
             opened: self.time,
             closing: None,
         });
+        if let Some(old) = replaced {
+            self.on_modal_closed(&old.kind);
+        }
         self.modal_taken = false;
         self.modal_close_request = false;
     }
@@ -1871,10 +1874,13 @@ impl App {
         };
         match job.rx.try_recv() {
             Ok(done) => {
-                let cancelled = core::stopped()
+                let cancelled = job.cancel
+                    && core::stopped()
                     && matches!(
                         done,
-                        JobDone::Containers { .. }
+                        JobDone::Open { .. }
+                            | JobDone::Health { .. }
+                            | JobDone::Containers { .. }
                             | JobDone::Preview { .. }
                             | JobDone::CompareRelated { .. }
                     );
@@ -1886,6 +1892,11 @@ impl App {
                 if cancelled {
                     self.job = None;
                     match done {
+                        // Independent read-only jobs may complete between Stop and this poll.
+                        JobDone::Open { .. } | JobDone::Health { .. } => {
+                            self.log(LogLevel::Info, &title, "已停止");
+                            self.toast(Tone::Info, format!("{title}已停止"));
+                        }
                         JobDone::Containers { session, .. } => self.session = Some(session),
                         JobDone::CompareRelated {
                             session, external, ..

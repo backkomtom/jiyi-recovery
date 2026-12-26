@@ -12,11 +12,6 @@ use jiyi_app::live::Status;
 use jiyi_app::{cli, field, files, formats, imaging, number, update, wps, Result, Session};
 use std::path::PathBuf;
 
-fn is_stop_error(e: &impl std::fmt::Display) -> bool {
-    let msg = e.to_string();
-    matches!(msg.trim(), "任务已停止" | "已停止")
-}
-
 impl App {
     pub fn finish_job(&mut self, done: JobDone, _ctx: &Context) {
         // 工作线程在归还会话前发布最终状态。主扫描断点可能已完成，补找原名却被用户停止。
@@ -195,7 +190,22 @@ impl App {
                 actions::restore_single(self);
                 match result {
                     Err(e) => {
-                        self.error_with_event("恢复文件", e);
+                        if let Some(output) = e.downcast_ref::<files::OutputError>() {
+                            self.log_error("恢复文件", output.message, &e.to_string());
+                            self.open_modal(ModalKind::Message(MessageDialog {
+                                title: "报告生成未完成".into(),
+                                body: format!(
+                                    "{}：{}",
+                                    output.message,
+                                    core::clean(&output.path.to_string_lossy())
+                                ),
+                                tone: Tone::Warning,
+                                icon: Icon::AlertTriangle,
+                                open_dir: Some(output.path.clone()),
+                            }));
+                        } else {
+                            self.error_with_event("恢复文件", e);
+                        }
                     }
                     Ok(v) => {
                         let cancelled = v["cancelled"] == true;
@@ -248,15 +258,16 @@ impl App {
                     }
                     Err(e) => {
                         let msg = e.to_string();
-                        if msg.contains("临时镜像清理失败") {
-                            self.error_with_event("制作镜像未完成", msg);
-                        } else if msg.contains("已停止") {
+                        let output = e.downcast_ref::<files::OutputError>();
+                        if core::is_stopped_error(e.as_ref()) {
                             self.log(LogLevel::Warn, "制作镜像", "已停止");
                             self.open_modal(ModalKind::Message(MessageDialog {
                                 title: "镜像制作已停止".into(),
-                                body: if rescue {
-                                    "容错镜像会保留已读取部分与续作记录，可重新选择“从记录续作”。"
-                                        .into()
+                                body: if let Some(output) = output {
+                                    format!(
+                                        "可选择“从记录续作”继续制作镜像。续作记录：{}",
+                                        core::clean(&output.path.to_string_lossy())
+                                    )
                                 } else {
                                     "未生成完整镜像，原来源未被修改。".into()
                                 },
@@ -265,8 +276,15 @@ impl App {
                                 open_dir: None,
                             }));
                         } else {
-                            self.log_error("制作镜像", "未完成", &e.to_string());
-                            let detail = if rescue {
+                            self.log_error("制作镜像", "未完成", &msg);
+                            let detail = if let Some(output) = output {
+                                format!(
+                                    "{}。{}：{}",
+                                    self.error_detail(&output.cause),
+                                    output.message,
+                                    core::clean(&output.path.to_string_lossy())
+                                )
+                            } else if rescue {
                                 format!("{}\n\n容错镜像中断时会保留已读取部分与续作记录，可重新选择“从记录续作”。", self.error_detail(e))
                             } else {
                                 self.error_detail(e)
@@ -350,7 +368,9 @@ impl App {
                     self.verify.plan = None;
                     self.verify.started = false;
                     self.verify.running = false;
-                    let message = if let Some(io) = e.downcast_ref::<std::io::Error>() {
+                    let message = if core::is_stopped_error(e.as_ref()) {
+                        "已停止读取清单。".to_string()
+                    } else if let Some(io) = e.downcast_ref::<std::io::Error>() {
                         match io.kind() {
                             std::io::ErrorKind::NotFound => {
                                 "找不到 manifest.json。请选择直接包含清单和 files 文件夹的恢复目录。"
@@ -361,8 +381,6 @@ impl App {
                             }
                             _ => self.error_detail(e),
                         }
-                    } else if e.to_string().contains("已停止") {
-                        "已停止读取清单。".to_string()
                     } else if e.is::<serde_json::Error>() {
                         "清单格式无效或内容不完整，请选择恢复时生成的原始 manifest.json。"
                             .to_string()
@@ -552,17 +570,11 @@ impl App {
                     Some(point) if !point.complete => Status::Stopped,
                     _ => Status::Done,
                 });
-                if status == Status::Stopped {
-                    let notice = session.notes();
-                    self.log(LogLevel::Warn, "扫描", "已停止");
-                    if !notice.is_empty() {
-                        self.toast(Tone::Info, notice);
-                    }
-                    return;
-                }
                 let count = session.index.rows.len();
                 let notes = session.notes();
-                if status == Status::Limit {
+                if status == Status::Stopped {
+                    self.log(LogLevel::Warn, "扫描", "已停止");
+                } else if status == Status::Limit {
                     self.log(LogLevel::Warn, "扫描", &format!("扫描受限 · {count} 项"));
                 } else {
                     self.log(LogLevel::Info, "扫描", &format!("完成 · {count} 项"));
@@ -589,7 +601,7 @@ impl App {
                                 s.notice = "原名核对未完成。可在原目录中补找原名。".into();
                             }
                             self.log(LogLevel::Warn, "补找原名", "未完成");
-                        } else if is_stop_error(&e) {
+                        } else if core::is_stopped_error(e.as_ref()) {
                             self.log(LogLevel::Info, "补找原名", "已停止");
                             self.toast(Tone::Info, "已停止核对原名，可查看已有结果");
                         } else {
@@ -618,7 +630,7 @@ impl App {
                 match result {
                     Err(e) if e.is::<core::ReviewLookupError>() => {
                         self.log(LogLevel::Info, "补扫受限区域", "完成");
-                        if is_stop_error(&e) {
+                        if core::is_stopped_error(e.as_ref()) {
                             self.log(LogLevel::Info, "补找原名", "已停止");
                             self.toast(
                                 Tone::Info,
@@ -633,7 +645,7 @@ impl App {
                         }
                     }
                     Err(e) => {
-                        if is_stop_error(&e) {
+                        if core::is_stopped_error(e.as_ref()) {
                             self.log(LogLevel::Info, "补扫受限区域", "已停止");
                             self.toast(Tone::Info, "已停止补扫，可稍后继续");
                         } else {
@@ -654,7 +666,7 @@ impl App {
                 self.list.dirty = true;
                 match result {
                     Err(e) => {
-                        if is_stop_error(&e) {
+                        if core::is_stopped_error(e.as_ref()) {
                             self.log(LogLevel::Info, "查找碎片与视频", "已停止");
                             self.toast(Tone::Info, "已停止碎片查找，可稍后继续");
                         } else {
@@ -678,7 +690,7 @@ impl App {
                 self.list.dirty = true;
                 match result {
                     Err(e) => {
-                        if is_stop_error(&e) {
+                        if core::is_stopped_error(e.as_ref()) {
                             self.log(LogLevel::Info, "检查文件结构", "已停止");
                             self.toast(Tone::Info, "已停止结构检查");
                         } else {
@@ -720,6 +732,9 @@ impl App {
                 path,
                 then_next_batch,
             } => match result {
+                Err(e) if core::is_stopped_error(e.as_ref()) => {
+                    self.toast(Tone::Info, "已停止保存会话");
+                }
                 Err(e) => {
                     self.log_error("保存会话", "失败", &e.to_string());
                     self.error_modal("操作未完成", &self.error_detail(e));
@@ -741,6 +756,10 @@ impl App {
                 }
             },
             SessionOp::Load { path, partial } => match result {
+                Err(e) if core::is_stopped_error(e.as_ref()) => {
+                    self.pending_session = None;
+                    self.toast(Tone::Info, "已停止载入会话");
+                }
                 Err(e) => {
                     let msg = e.to_string();
                     if !partial && msg.starts_with("partial:") {
@@ -820,8 +839,10 @@ fn scan_status_distinguishes_stopped_lookup_from_limit_and_completion() {
 
     app.finish_session(op.clone(), Ok(()), Some(Status::Stopped));
     assert_eq!(app.logs.back().unwrap().detail, "已停止");
-    assert_eq!(app.toasts.last().unwrap().text, notice);
-    assert!(app.modal.is_none() && app.unsaved && app.in_results);
+    assert!(
+        matches!(app.take_modal(), Some(ModalKind::Message(message)) if message.body == notice)
+    );
+    assert!(app.unsaved && app.in_results);
     assert!(app.session.as_ref().unwrap().points["deep"].complete);
 
     app.session.as_mut().unwrap().notice.clear();

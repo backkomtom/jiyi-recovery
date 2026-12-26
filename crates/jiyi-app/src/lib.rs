@@ -75,9 +75,48 @@ static TOTAL: AtomicU64 = AtomicU64::new(0);
 pub fn stopped() -> bool {
     STOP.load(Relaxed)
 }
+#[derive(Debug)]
+pub struct TaskStopped;
+
+impl std::fmt::Display for TaskStopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("任务已停止")
+    }
+}
+impl std::error::Error for TaskStopped {}
+
+pub fn is_stopped_error(mut error: &(dyn std::error::Error + 'static)) -> bool {
+    loop {
+        if error.is::<TaskStopped>() {
+            return true;
+        }
+        // io::Error::source skips the wrapped error itself.
+        if let Some(inner) = error
+            .downcast_ref::<io::Error>()
+            .and_then(io::Error::get_ref)
+        {
+            error = inner;
+        } else if let Some(source) = error.source() {
+            error = source;
+        } else {
+            return false;
+        }
+    }
+}
+
+#[test]
+fn cancellation_is_typed_even_through_error_context() {
+    assert!(is_stopped_error(&TaskStopped));
+    assert!(is_stopped_error(&ReviewLookupError(
+        io::Error::other(TaskStopped).into()
+    )));
+    assert!(!is_stopped_error(&io::Error::other("任务已停止")));
+    assert!(!is_stopped_error(&io::Error::other("已停止.img 读取失败")));
+}
+
 pub fn running() -> Result<()> {
     if stopped() {
-        Err("任务已停止".into())
+        Err(TaskStopped.into())
     } else {
         Ok(())
     }

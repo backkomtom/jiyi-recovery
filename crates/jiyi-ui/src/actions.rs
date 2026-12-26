@@ -432,7 +432,7 @@ fn open_device_now(app: &mut App, path: PathBuf, size: u64, device: Option<u64>,
     let detail = format!("{}  ·  {}", path.display(), human(size));
     spawn(
         app,
-        JobMeta::new("只读访问设备", detail, JobVisual::Generic),
+        JobMeta::new("只读访问设备", detail, JobVisual::Generic).cancel("停止"),
         move || {
             let result = (|| -> Result<Session> {
                 let src = Source::open(&p2, true, Access::Desktop)?;
@@ -473,7 +473,7 @@ fn open_image_now(app: &mut App, path: PathBuf, after: OpenAfter) {
     let detail = path.display().to_string();
     spawn(
         app,
-        JobMeta::new("读取镜像信息", detail, JobVisual::Generic),
+        JobMeta::new("读取镜像信息", detail, JobVisual::Generic).cancel("停止"),
         move || {
             let result = Source::open(&path, false, Access::Desktop).map(Session::new);
             let containers = result
@@ -1816,7 +1816,7 @@ pub fn start_health(app: &mut App, path: PathBuf) {
     let detail = format!("{}  ·  SMART", path.display());
     spawn(
         app,
-        JobMeta::new("读取 SMART", detail, JobVisual::Generic),
+        JobMeta::new("读取 SMART", detail, JobVisual::Generic).cancel("停止"),
         move || JobDone::Health {
             result: core::source::smart(&path),
         },
@@ -2173,6 +2173,79 @@ mod tests {
         session.points.entry("deep".into()).or_default().position = 1024;
         app.session = Some(session);
         (app, dir)
+    }
+
+    #[test]
+    fn replacing_modal_cleans_abandoned_state_and_keeps_single_export_handoff() {
+        let (mut app, dir) = test_app();
+        app.pending_session = Some(dir.join("incomplete.jiyi"));
+        app.finish_job(
+            JobDone::Session {
+                session: Session::new(Source::folder(&dir).unwrap()),
+                op: SessionOp::Load {
+                    path: dir.join("incomplete.jiyi"),
+                    partial: false,
+                },
+                result: Err("partial:truncated".into()),
+            },
+            &app.ctx.clone(),
+        );
+        assert!(app.pending_session.is_some());
+        app.open_modal(ModalKind::Tools);
+        assert!(app.pending_session.is_none());
+
+        let mut external = Session::new(Source::folder(&dir).unwrap());
+        external.index.rows.push(core::Hit::default());
+        app.related_external = Some(external);
+        app.open_modal(ModalKind::RelatedChoice { reference: 0 });
+        save_single(&mut app, true, 0);
+        assert!(app.single_export.is_some());
+        assert_eq!(
+            app.related_external.as_ref().unwrap().index.rows[0].selected,
+            1
+        );
+        app.open_modal(ModalKind::About);
+        assert!(app.single_export.is_none());
+        assert_eq!(
+            app.related_external.as_ref().unwrap().index.rows[0].selected,
+            0
+        );
+        assert!(matches!(app.modal.as_ref().unwrap().kind, ModalKind::About));
+        app.open_modal(ModalKind::RelatedChoice { reference: 0 });
+        app.open_modal(ModalKind::Tools);
+        assert!(app.related_external.is_none());
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn cancelled_open_and_smart_discard_late_results() {
+        let (mut app, dir) = test_app();
+        let ctx = app.ctx.clone();
+        for done in [
+            JobDone::Open {
+                result: Ok(Session::new(Source::folder(&dir).unwrap())),
+                after: OpenAfter::None,
+                device: None,
+                containers: vec![],
+            },
+            JobDone::Health {
+                result: Ok(serde_json::Value::Null),
+            },
+        ] {
+            let (tx, rx) = mpsc::channel();
+            register_job(
+                &mut app,
+                JobMeta::new("读取", "", JobVisual::Generic).cancel("停止"),
+                rx,
+                None,
+            );
+            tx.send(done).unwrap();
+            core::request_stop();
+            app.poll_job(&ctx);
+            assert!(!app.busy() && app.modal.is_none());
+            assert_eq!(app.session.as_ref().unwrap().points["deep"].position, 1024);
+        }
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]

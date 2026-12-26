@@ -130,6 +130,7 @@ impl Medium {
     fn open(path: &Path, allow: bool, access: Access) -> Result<(Self, File, u64)> {
         #[cfg(not(target_os = "linux"))]
         let _ = access;
+        running()?;
         let path = path.canonicalize().map_err(|e| {
             if e.kind() == io::ErrorKind::PermissionDenied {
                 io::Error::other(
@@ -149,6 +150,7 @@ impl Medium {
         if !raw && !before.is_file() {
             return Err("请选择分区、整盘或普通镜像文件".into());
         }
+        running()?;
         let file = match readonly(&path) {
             #[cfg(target_os = "linux")]
             Err(e)
@@ -159,6 +161,7 @@ impl Medium {
             }
             r => r?,
         };
+        running()?;
         let meta = file.metadata()?;
         if before.dev() != meta.dev()
             || before.ino() != meta.ino()
@@ -237,6 +240,7 @@ pub struct Source {
 impl Source {
     pub fn open(path: &Path, allow: bool, access: Access) -> Result<Self> {
         let (medium, file, size) = Medium::open(path, allow, access)?;
+        running()?;
         let partial = if medium
             .path
             .file_name()
@@ -265,7 +269,7 @@ impl Source {
     }
     /// 当前只读视图内可用的 LVM / LUKS / BitLocker 容器（不含普通文件系统）。
     pub fn containers(&self) -> Vec<discover::Found> {
-        if self.partial.is_some() {
+        if self.partial.is_some() || stopped() {
             return Vec::new();
         }
         discover::volumes(&self.file, self.size)
@@ -459,6 +463,7 @@ impl Source {
     }
     /// 文件系统探测和抽样都成功后，才同步替换原视图的信息。
     fn probe_view(&mut self) -> Result<()> {
+        running()?;
         let detected = if self.partial.is_some() {
             vec![]
         } else {
@@ -481,7 +486,9 @@ impl Source {
                 free: v.fs == "ext4" && part == 0,
             })
             .collect();
+        running()?;
         let (identity, regions) = self.fingerprint()?;
+        running()?;
         self.parts = parts;
         self.filesystems = filesystems;
         self.identity = identity;

@@ -374,7 +374,11 @@ impl App {
         let request_close = self.modal_close_request;
         self.modal_close_request = false;
         if forced || self.modal.is_some() {
-            // 内容中强制关闭或打开了新的对话框：旧对话框直接替换。
+            // A picker consumes its result in modal_content. Treating a committed
+            // selection as cancellation would undo the single-export selection.
+            if !matches!(state.kind, ModalKind::Picker(_)) {
+                self.on_modal_closed(&state.kind);
+            }
             return;
         }
         if (clicked_outside || request_close) && state.closing.is_none() {
@@ -390,16 +394,26 @@ impl App {
         self.modal = Some(state);
     }
 
-    fn on_modal_closed(&mut self, kind: &ModalKind) {
+    pub(crate) fn on_modal_closed(&mut self, kind: &ModalKind) {
         match kind {
             ModalKind::RelatedList(_)
             | ModalKind::RelatedCompare(_)
             | ModalKind::RelatedChoice { .. } => {
-                self.related_external = None;
+                let continuing = matches!(
+                    self.modal.as_ref().map(|m| &m.kind),
+                    Some(ModalKind::RelatedList(_) | ModalKind::RelatedCompare(_))
+                );
+                if !continuing && !self.single_export.as_ref().is_some_and(|s| s.external) {
+                    self.related_external = None;
+                }
             }
             ModalKind::Confirm(d) if matches!(d.action, ConfirmAction::Exit) => {
-                self.modal = self.previous_modal.take();
-                self.ctx.request_repaint();
+                if self.modal.is_none() {
+                    self.modal = self.previous_modal.take();
+                    self.ctx.request_repaint();
+                } else if let Some(previous) = self.previous_modal.take() {
+                    self.on_modal_closed(&previous.kind);
+                }
             }
             ModalKind::Confirm(d) if matches!(d.action, ConfirmAction::LoadPartial { .. }) => {
                 self.pending_session = None;

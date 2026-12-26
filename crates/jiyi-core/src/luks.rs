@@ -49,10 +49,12 @@ fn digest(name: &str, data: &[u8]) -> io::Result<Secret> {
     })
 }
 fn derive(hash: &str, pwd: &[u8], salt: &[u8], iters: u32, n: usize) -> io::Result<Secret> {
-    if !(1..=20_000_000).contains(&iters)
-        || !(8..=128).contains(&salt.len())
-        || !(1..=64).contains(&n)
-    {
+    if iters > 4_000_000 {
+        return Err(io::Error::other(
+            "LUKS PBKDF2 迭代次数超过单次 400 万次的读取预算",
+        ));
+    }
+    if iters == 0 || !(8..=128).contains(&salt.len()) || !(1..=64).contains(&n) {
         return Err(bad());
     }
     let mut out = Zeroizing::new(vec![0; n]);
@@ -383,6 +385,13 @@ mod tests {
     use aes::{cipher::KeyInit, Aes128};
     use base64::engine::general_purpose::STANDARD;
     use xts_mode::Xts128;
+
+    #[test]
+    fn rejects_excessive_work_before_derivation() {
+        let err = derive("sha256", b"test", &[0; 16], 4_000_001, 32).unwrap_err();
+        assert!(err.to_string().contains("400 万"));
+        assert!(derive("sha256", b"test", &[0; 16], 0, 32).is_err());
+    }
 
     struct Mem(Vec<u8>);
     impl Reader for Mem {

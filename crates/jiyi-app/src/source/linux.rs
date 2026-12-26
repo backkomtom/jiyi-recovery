@@ -214,7 +214,8 @@ pub fn smart(path: &Path) -> Result<Value> {
             "系统未安装 smartctl。请通过系统软件源安装 smartmontools 后再检查磁盘健康。".into(),
         );
     }
-    let run = |elevated: bool| {
+    let run = |elevated: bool| -> Result<std::process::Output> {
+        running()?;
         let mut cmd = if elevated {
             let mut c = Command::new("/usr/bin/pkexec");
             c.args(["--disable-internal-agent", tool]);
@@ -225,7 +226,10 @@ pub fn smart(path: &Path) -> Result<Value> {
         cmd.args(["-a", "-j"])
             .arg(&name)
             .env("LC_ALL", "C")
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        engine::Process::spawn(&mut cmd)?.wait_helper()
     };
     let mut output = run(false)?;
     let denied = |out: &std::process::Output| {
@@ -244,7 +248,7 @@ pub fn smart(path: &Path) -> Result<Value> {
         || output.status.code().is_some_and(|n| n & 2 != 0)
             && readonly(&name).is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
     {
-        output = run(true).map_err(|_| "无法启动系统授权，请检查 pkexec 与桌面认证代理。")?;
+        output = run(true)?;
         if output.stdout.is_empty() && !output.status.success() {
             return Err(authorization_error(output.status.code()).into());
         }
@@ -255,6 +259,7 @@ pub fn smart(path: &Path) -> Result<Value> {
     if output.stdout.is_empty() || output.status.code().is_none_or(|n| n & 3 != 0) {
         return Err("设备或转接器无法返回 SMART 数据。请选择整盘并检查设备连接与驱动支持。".into());
     }
+    running()?;
     engine::json_input("smart", &output.stdout)
 }
 pub fn authorize(path: &Path, raw: bool, access: Access) -> Result<File> {
@@ -279,13 +284,16 @@ pub fn authorize(path: &Path, raw: bool, access: Access) -> Result<File> {
     if !matches!(access, Access::CommandLine) {
         pkexec.arg("--disable-internal-agent");
     }
-    let status = pkexec
+    running()?;
+    pkexec
         .arg(helper)
         .arg(if raw { "device" } else { "image" })
         .arg(path)
-        .stdout(OwnedFd::from(peer))
-        .status()
+        .stdout(OwnedFd::from(peer));
+    let process = engine::Process::spawn(&mut pkexec)
         .map_err(|_| "无法启动系统授权，请检查 pkexec 及其执行权限。")?;
+    drop(pkexec);
+    let status = process.wait_helper()?.status;
     if !status.success() {
         return Err(authorization_error(status.code()).into());
     }
@@ -391,39 +399,76 @@ fn udisks(path: &Path) -> Result<File> {
             return Err("设备授权未完成。请检查 UDisks2 服务、桌面认证代理或选择可读镜像。".into());
         };
         let nil = std::ptr::null_mut();
-        let bus = bus_get(1, nil, nil);
-        if !bus.is_null() {
-            let params = parse(nil, c"(@a{sv} {},)".as_ptr().cast(), nil, nil, nil);
-            let mut fds = nil;
-            let reply = call(
-                bus,
-                c"org.freedesktop.UDisks2".as_ptr().cast(),
-                obj.as_ptr().cast(),
-                c"org.freedesktop.UDisks2.Block".as_ptr().cast(),
-                c"OpenForBackup".as_ptr().cast(),
-                params,
-                nil,
-                2, // G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION
-                120000,
-                nil,
-                &mut fds,
-                nil,
-                nil,
-            );
-            if !params.is_null() {
-                vunref(params)
-            }
-            unref(bus);
-            if !reply.is_null() {
-                vunref(reply)
-            }
-            if !fds.is_null() {
-                let fd = fd_get(fds, 0, nil);
-                unref(fds);
-                if fd >= 0 {
-                    return Ok(File::from_raw_fd(fd));
+        type GNew = unsafe extern "C" fn() -> Ptr;
+        type GCancel = unsafe extern "C" fn(Ptr);
+        let (Some(new), Some(cancel)) = (
+            sym::<GNew>(gio, c"g_cancellable_new".to_bytes_with_nul()),
+            sym::<GCancel>(gio, c"g_cancellable_cancel".to_bytes_with_nul()),
+        ) else {
+            return Err("系统 GIO 缺少可取消的设备授权支持".into());
+        };
+        running()?;
+        let token = new();
+        if token.is_null() {
+            return Err("无法创建系统授权请求".into());
+        }
+        // GCancellable is thread-safe. Keep the GObject alive until both the
+        // synchronous D-Bus call and the cancellation watcher have returned.
+        let shared = std::sync::atomic::AtomicPtr::new(token);
+        let file = std::thread::scope(|scope| {
+            let (done, wait) = std::sync::mpsc::channel::<()>();
+            let shared = &shared;
+            scope.spawn(move || {
+                while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                    wait.recv_timeout(std::time::Duration::from_millis(80))
+                {
+                    if stopped() {
+                        cancel(shared.load(Relaxed));
+                        break;
+                    }
+                }
+            });
+            let bus = bus_get(1, token, nil);
+            if !bus.is_null() {
+                let params = parse(nil, c"(@a{sv} {},)".as_ptr().cast(), nil, nil, nil);
+                let mut fds = nil;
+                let reply = call(
+                    bus,
+                    c"org.freedesktop.UDisks2".as_ptr().cast(),
+                    obj.as_ptr().cast(),
+                    c"org.freedesktop.UDisks2.Block".as_ptr().cast(),
+                    c"OpenForBackup".as_ptr().cast(),
+                    params,
+                    nil,
+                    2, // G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION
+                    120000,
+                    nil,
+                    &mut fds,
+                    token,
+                    nil,
+                );
+                if !params.is_null() {
+                    vunref(params)
+                }
+                unref(bus);
+                if !reply.is_null() {
+                    vunref(reply)
+                }
+                if !fds.is_null() {
+                    let fd = fd_get(fds, 0, nil);
+                    unref(fds);
+                    if fd >= 0 {
+                        return Some(File::from_raw_fd(fd));
+                    }
                 }
             }
+            drop(done);
+            None
+        });
+        unref(token);
+        running()?;
+        if let Some(file) = file {
+            return Ok(file);
         }
     }
     Err("设备授权未完成。请检查 UDisks2 服务、桌面认证代理或选择可读镜像。".into())

@@ -1066,6 +1066,7 @@ impl Session {
                 if !self.points.contains_key(&self.mode) {
                     meta["checkpoints"][&self.mode] = json!(Point::default());
                 }
+                check()?;
                 send(&mut input, &meta)?;
                 for h in &self.index.rows {
                     check()?;
@@ -1076,7 +1077,7 @@ impl Session {
                 drop(input);
                 p.finish()?;
                 self.src.check()?;
-                Ok(())
+                check()
             },
         )
     }

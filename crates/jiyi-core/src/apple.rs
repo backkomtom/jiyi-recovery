@@ -236,6 +236,21 @@ pub fn hfs(src: &Source, action: &str, targets: &HashMap<usize, usize>) -> Resul
     src.emit(json!({"position":src.size}))
 }
 
+// Apple File System Reference, btree_info_t and apfs_superblock_t.
+// Only the root stores btree_info_t. BTNODE_HASHED describes child hashes.
+const BTNODE_ROOT: usize = 0x0001;
+const BTREE_INFO_SIZE: usize = 40;
+const APFS_FS_FLAGS_OFFSET: usize = 264;
+const APFS_FS_UNENCRYPTED: usize = 1;
+
+fn unencrypted_volume(h: &[u8], id: usize) -> bool {
+    h.len() >= APFS_FS_FLAGS_OFFSET + 8
+        && &h[32..36] == b"APSB"
+        && u16le(h, 24) == 13
+        && wide(h, 8) == id
+        && wide(h, APFS_FS_FLAGS_OFFSET) & APFS_FS_UNENCRYPTED != 0
+}
+
 struct Container<'a> {
     src: &'a Source,
     bs: usize,
@@ -279,10 +294,12 @@ impl Container<'_> {
             let n = le(&b, 36);
             let table = 56 + u16le(&b, 40);
             let keys = table + u16le(&b, 42);
-            let end = b.len() - if flags & 1 != 0 { 40 } else { 0 };
+            let is_root = flags & BTNODE_ROOT != 0;
+            let end = b.len() - if is_root { BTREE_INFO_SIZE } else { 0 };
             let stride = if fixed { 4 } else { 8 };
             if wide(&b, 8) != id
-                || !matches!(u16le(&b, 24), 2 | 3)
+                || is_root != (id == root)
+                || u16le(&b, 24) != if is_root { 2 } else { 3 }
                 || le(&b, 28) != if map.is_none() { 11 } else { 14 }
                 || fixed != map.is_none()
                 || keys > end
@@ -355,11 +372,7 @@ fn stream_size(v: &[u8]) -> Option<usize> {
 impl Container<'_> {
     fn catalog(&self, pos: usize, id: usize) -> Result<Catalog> {
         let h = self.block(pos)?;
-        if &h[32..36] != b"APSB"
-            || u16le(&h, 24) != 13
-            || wide(&h, 8) != id
-            || wide(&h, 264) & 1 == 0
-        {
+        if !unencrypted_volume(&h, id) {
             return Err("仅支持未加密的 APFS 数据卷".into());
         }
         let map = self.omap(wide(&h, 128))?;
@@ -505,4 +518,76 @@ pub fn apfs(src: &Source, action: &str, targets: &HashMap<usize, usize>) -> Resu
         return Err(error.unwrap_or_else(|| "没有可读取的 APFS 卷".into()));
     }
     src.emit(json!({"position":src.size}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn volume_requires_the_unencrypted_flag_in_fs_flags() {
+        let mut header = [0u8; 4096];
+        header[8] = 7;
+        header[24] = 13;
+        header[32..36].copy_from_slice(b"APSB");
+        header[256] = 1;
+        header[264] = 8;
+        assert!(!unencrypted_volume(&header, 7));
+        header[264] |= 1;
+        assert!(unencrypted_volume(&header, 7));
+        assert!(!unencrypted_volume(&header, 8));
+        assert!(!unencrypted_volume(&header[..271], 7));
+    }
+
+    fn seal(node: &mut [u8]) {
+        let modulus = u32::MAX as u64;
+        let (mut a, mut b) = (0, 0);
+        for word in node[8..].chunks_exact(4) {
+            a = (a + le(word, 0) as u64) % modulus;
+            b = (b + a) % modulus;
+        }
+        let low = modulus - (a + b) % modulus;
+        let high = modulus - (a + low) % modulus;
+        node[..8].copy_from_slice(&(low | high << 32).to_le_bytes());
+    }
+
+    #[test]
+    fn only_root_nodes_have_a_footer_even_with_child_hash_flag() {
+        let mut data = [0u8; 8192];
+        let (root, leaf) = data.split_at_mut(4096);
+        for node in [&mut *root, &mut *leaf] {
+            node[28] = 11;
+            node[36] = 1;
+            node[42] = 4;
+            node[60] = 42;
+        }
+        root[24] = 2;
+        root[32] = 1 | 4;
+        root[34] = 1;
+        root[58] = 8;
+        root[4096 - 40 - 8] = 1;
+        seal(root);
+        leaf[8] = 1;
+        leaf[24] = 3;
+        leaf[32] = 2 | 4 | 8;
+        leaf[58] = 16;
+        leaf[4096 - 16] = 99;
+        seal(leaf);
+        let read = |bytes: &[u8]| -> Result<Vec<(usize, usize)>> {
+            let src = Source::fixture(bytes);
+            let container = Container {
+                src: &src,
+                bs: 4096,
+                blocks: 2,
+                xid: 1,
+            };
+            let mut rows = Vec::new();
+            container.tree(0, None, |k, v| rows.push((wide(k, 0), wide(v, 0))))?;
+            Ok(rows)
+        };
+        assert_eq!(read(&data).unwrap(), [(42, 99)]);
+        data[4096 + 32] |= 1;
+        seal(&mut data[4096..]);
+        assert!(read(&data).is_err());
+    }
 }

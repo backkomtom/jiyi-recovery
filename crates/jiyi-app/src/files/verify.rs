@@ -78,7 +78,6 @@ impl<'de> Visitor<'de> for Manifest<'_> {
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<Plan, A::Error> {
         let mut plan = Plan::default();
         while let Some(row) = seq.next_element::<Row>()? {
-            running().map_err(A::Error::custom)?;
             plan.total += 1 + row.streams.len();
             if row.streams.len() > 16 || plan.total > 8_000_000 {
                 return Err(A::Error::custom("清单记录数量超限"));
@@ -124,7 +123,7 @@ struct Input(File);
 impl Read for Input {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         if stopped() {
-            return Err(io::Error::other("校验已停止"));
+            return Err(io::Error::other(TaskStopped));
         }
         self.0.read(bytes)
     }
@@ -140,8 +139,24 @@ fn walk(path: &Path, mut visit: impl FnMut(Entry) -> Result<()>) -> Result<Plan>
         buf.consume(3)
     }
     let mut d = serde_json::Deserializer::from_reader(buf);
-    let mut plan = (&mut d).deserialize_map(Manifest(&mut visit))?;
-    d.end()?;
+    // Serde's custom errors discard the cause. Keep the original visitor error
+    // so callers can distinguish cancellation from invalid JSON or I/O failure.
+    let mut failure = None;
+    let parsed = (&mut d).deserialize_map(Manifest(&mut |entry| {
+        if let Err(error) = running().and_then(|_| visit(entry)) {
+            failure = Some(error);
+            return Err("清单处理未完成".into());
+        }
+        Ok(())
+    }));
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    let mut plan = match parsed.and_then(|plan| d.end().map(|_| plan)) {
+        Ok(plan) => plan,
+        Err(error) if error.is_io() => return Err(io::Error::from(error).into()),
+        Err(error) => return Err(error.into()),
+    };
     plan.identity = stamp(&regular(path)?.metadata()?);
     if plan.identity != before {
         return Err("清单已更改，请重新选择".into());
@@ -305,7 +320,7 @@ impl Report {
             COUNT.store((self.total() - self.passed) as u64, Relaxed);
             Ok(())
         });
-        if stopped() {
+        if result.as_ref().is_err_and(|e| is_stopped_error(e.as_ref())) {
             self.stopped = true;
         } else if result? != plan {
             return Err("清单已更改，请重新选择".into());
@@ -336,6 +351,10 @@ mod tests {
         fs::write(&path, data.to_string()).unwrap();
         let plan = inspect(&path).unwrap();
         assert!(plan.interrupted);
+        let error = walk(&path, |_| Err(TaskStopped.into())).err().unwrap();
+        assert!(is_stopped_error(error.as_ref()));
+        let error = walk(&path, |_| Err("任务已停止".into())).err().unwrap();
+        assert!(!is_stopped_error(error.as_ref()));
         let mut report = Report::default();
         report.run(&path, plan).unwrap();
         assert_eq!(report.total(), 5);

@@ -392,6 +392,30 @@ fn copy_one(
         Ok(v)
     })
 }
+/// Output that survives a failed report or a stopped rescue image.
+#[derive(Debug)]
+pub struct OutputError {
+    pub path: PathBuf,
+    pub message: &'static str,
+    pub cause: Box<dyn std::error::Error + Send + Sync>,
+}
+impl std::fmt::Display for OutputError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}：{}。{}",
+            self.message,
+            self.path.display(),
+            self.cause
+        )
+    }
+}
+impl std::error::Error for OutputError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.cause.as_ref())
+    }
+}
+
 pub fn export(
     session: &mut Session,
     target: &Target,
@@ -425,8 +449,37 @@ pub(crate) fn export_with_encoding(
         space(&target.dir, bytes)?
     }
     let root = private_dir(&target.dir, "辑佚")?;
+    export_into(
+        session,
+        &root,
+        report_only,
+        streams,
+        encoding,
+        selected,
+        bytes,
+    )
+    .map_err(|cause| {
+        OutputError {
+            path: root,
+            message: "报告或清单生成失败，请检查本次输出目录中的副本",
+            cause,
+        }
+        .into()
+    })
+}
+
+fn export_into(
+    session: &Session,
+    root: &Path,
+    report_only: bool,
+    streams: bool,
+    encoding: formats::NameEncoding,
+    selected: usize,
+    bytes: u64,
+) -> Result<Value> {
+    let rows = &session.index.rows;
     if report_only {
-        tree::save(rows, &root)?;
+        tree::save(rows, root)?;
     }
     let manifest = File::create_new(root.join("manifest.json.partial"))?;
     let page = OpenOptions::new()
@@ -464,7 +517,7 @@ pub(crate) fn export_with_encoding(
                 break;
             }
             let mut result = json!(h);
-            match copy_one(&session.src, h, &root, streams, encoding) {
+            match copy_one(&session.src, h, root, streams, encoding) {
                 Err(e) => {
                     result["error"] = json!(e.to_string());
                     failed.push(h.id)
@@ -503,28 +556,19 @@ pub(crate) fn export_with_encoding(
         "written": written, "failed": failed.len(), "warnings": warnings,
         "streams": extracted, "review": review, "limited": limited, "duplicates": duplicates
     });
-    let finish = || -> Result<()> {
-        send(&mut input, &summary)?;
-        for row in rows {
-            send(&mut input, row)?
-        }
-        input.write_all(b"\n")?;
-        input.flush()?;
-        drop(input);
-        p.finish()?;
-        manifest.sync_all()?;
-        page.sync_all()?;
-        for name in ["report.html", "manifest.json"] {
-            publish(&root.join(format!("{name}.partial")), &root.join(name))?
-        }
-        Ok(())
-    };
-    finish().map_err(|error| {
-        format!(
-            "报告或清单生成失败，已写入的副本位于 {}：{error}",
-            root.display()
-        )
-    })?;
+    send(&mut input, &summary)?;
+    for row in rows {
+        send(&mut input, row)?
+    }
+    input.write_all(b"\n")?;
+    input.flush()?;
+    drop(input);
+    p.finish()?;
+    manifest.sync_all()?;
+    page.sync_all()?;
+    for name in ["report.html", "manifest.json"] {
+        publish(&root.join(format!("{name}.partial")), &root.join(name))?
+    }
     summary["failed_ids"] = json!(failed);
     Ok(summary)
 }

@@ -2429,7 +2429,9 @@ fn interrupted_scan_keeps_the_workers_lookup_result_without_restarting() {
         assert!(app.job.is_none(), "回填结果不得开启第二轮核对");
         assert_eq!(app.view_kind(), ViewKind::Results);
         assert_eq!(app.session.as_ref().unwrap().notice, notice);
-        assert_eq!(app.toasts.last().unwrap().text, notice);
+        assert!(
+            matches!(app.take_modal(), Some(ModalKind::Message(message)) if message.body.contains(notice))
+        );
     }
     let _ = std::fs::remove_dir_all(tmp);
 }
@@ -2560,7 +2562,12 @@ fn completed_review_reports_lookup_stop_and_error_separately() {
     let app = d.app_mut();
     let ctx = app.ctx.clone();
     app.in_results = true;
-    for detail in ["任务已停止", "目录读取失败"] {
+    for stopped in [true, false] {
+        let error = if stopped {
+            jiyi_app::ReviewLookupError(jiyi_app::TaskStopped.into())
+        } else {
+            jiyi_app::ReviewLookupError("已停止.img 目录读取失败".into())
+        };
         let mut session = demo_session(&tmp);
         session.points.insert(
             "deep".into(),
@@ -2574,14 +2581,14 @@ fn completed_review_reports_lookup_stop_and_error_separately() {
             JobDone::Session {
                 session,
                 op: SessionOp::Review,
-                result: Err(jiyi_app::ReviewLookupError(detail.into()).into()),
+                result: Err(error.into()),
             },
             &ctx,
         );
         assert_eq!(app.session.as_ref().unwrap().points["deep"].reviewed, 1);
         assert_eq!(app.logs.back().unwrap().event, "补找原名");
         assert!(app.unsaved && app.list.dirty);
-        if detail == "任务已停止" {
+        if stopped {
             assert!(app.modal.is_none());
             assert!(app.toasts.last().unwrap().text.contains("补扫已完成"));
         } else {

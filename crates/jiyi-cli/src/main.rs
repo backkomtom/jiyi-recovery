@@ -20,6 +20,13 @@ fn main() {
         );
     }
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() == 1 && args[0] == "--install-update" {
+        if let Err(error) = jiyi_app::update::install_authorized() {
+            eprintln!("辑佚  {error}");
+            exit(1);
+        }
+        return;
+    }
     if args.first().is_some_and(|s| s == "--cli") {
         args.remove(0);
         if args.is_empty() {

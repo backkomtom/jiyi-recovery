@@ -1,5 +1,5 @@
 //! Updates are explicitly opted in. Verify against the installed public key
-//! before inspecting package metadata, then pass that same private copy to APT.
+//! before inspecting package metadata. Recheck in a private system directory before APT.
 use super::*;
 #[path = "../../../packaging/deb.rs"]
 mod deb;
@@ -178,6 +178,16 @@ impl Stage {
         sums: Vec<u8>,
         sig: Vec<u8>,
     ) -> Result<Self> {
+        Self::verify_in(name, display_version, data, sums, sig, update_dir)
+    }
+    fn verify_in(
+        name: &str,
+        display_version: &str,
+        data: Vec<u8>,
+        sums: Vec<u8>,
+        sig: Vec<u8>,
+        directory: impl FnOnce() -> Result<PathBuf>,
+    ) -> Result<Self> {
         if !name.starts_with("jiyi-recovery_")
             || !name.ends_with(".deb")
             || !name
@@ -186,7 +196,7 @@ impl Stage {
         {
             return Err("安装包名称无效".into());
         }
-        let folder = update_dir()?;
+        let folder = directory()?;
         let stage = Self {
             deb: folder.join(name),
             folder,
@@ -264,25 +274,89 @@ impl Stage {
             .reverify()
             .map_err(|_| "更新副本复核失败，请重新检查更新。")?;
         drop(self);
-        let status = Command::new("/usr/bin/pkexec")
+        // pkexec inherits stdin. Pass bounded bytes, never a user-owned
+        // pathname that APT would need to reopen after authorization.
+        let name = fresh
+            .deb
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or("安装包名称无效")?;
+        let data = bytes(&fresh.deb, PACKAGE_LIMIT)?;
+        let sums = bytes(&fresh.folder.join("SHA256SUMS"), MIB)?;
+        let sig = bytes(&fresh.folder.join("SHA256SUMS.sig"), 8192)?;
+        let mut child = Command::new("/usr/bin/pkexec")
             .args([
                 "--disable-internal-agent",
-                "/usr/bin/apt-get",
-                "install",
-                "--no-remove",
-                "-y",
+                "/usr/lib/jiyi-recovery/jiyi-recover",
+                "--install-update",
             ])
-            .arg(&fresh.deb)
-            .status()
+            .stdin(Stdio::piped())
+            .spawn()
             .map_err(|_| "无法启动系统安装授权，请检查 pkexec 及其执行权限。")?;
+        let sent = (|| -> io::Result<()> {
+            let mut pipe = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
+            for field in [
+                name.as_bytes(),
+                fresh.version.as_bytes(),
+                &data,
+                &sums,
+                &sig,
+            ] {
+                pipe.write_all(&(field.len() as u64).to_le_bytes())?;
+                pipe.write_all(field)?;
+            }
+            Ok(())
+        })();
+        let status = child.wait()?;
         match status.code() {
-            Some(0) => (),
+            Some(0) => sent?,
             Some(126) => return Err("已取消安装授权。".into()),
             Some(127) => return Err("系统未授予安装权限，请检查桌面认证代理。".into()),
             _ => return Err("系统安装未完成，请检查软件源、依赖和剩余空间。".into()),
         }
         Ok(())
     }
+}
+
+fn read_field(input: &mut impl Read, max: u64) -> Result<Vec<u8>> {
+    let mut header = [0; 8];
+    input.read_exact(&mut header)?;
+    let len = u64::from_le_bytes(header);
+    if len == 0 || len > max {
+        return Err("更新数据长度无效".into());
+    }
+    let mut data = vec![0; len as usize];
+    input.read_exact(&mut data)?;
+    Ok(data)
+}
+
+/// The installed CLI runs this action only after system authorization.
+/// Repeat every check on a root-owned, private snapshot, including the
+/// signed manifest and the installed version, before starting APT.
+pub fn install_authorized() -> Result<()> {
+    if unsafe { libc::geteuid() } != 0 {
+        return Err("安装更新需要系统授权".into());
+    }
+    let mut input = io::stdin().lock();
+    let name = String::from_utf8(read_field(&mut input, 255)?)?;
+    let version = String::from_utf8(read_field(&mut input, 128)?)?;
+    let stage = Stage::verify_in(
+        &name,
+        &version,
+        read_field(&mut input, PACKAGE_LIMIT)?,
+        read_field(&mut input, MIB)?,
+        read_field(&mut input, 8192)?,
+        || private_dir(Path::new("/run"), "jiyi-update"),
+    )?;
+    let status = Command::new("/usr/bin/apt-get")
+        .args(["install", "--no-remove", "-y"])
+        .arg(&stage.deb)
+        .stdin(Stdio::null())
+        .status()?;
+    if !status.success() {
+        return Err("系统安装未完成".into());
+    }
+    Ok(())
 }
 
 struct Asset {
@@ -546,6 +620,26 @@ mod tests {
         assert!(check(&current, name, "amd64").is_ok());
     }
 
+    #[test]
+    fn update_stream_rejects_truncated_or_oversized_fields() {
+        let mut data = Vec::from(3u64.to_le_bytes());
+        data.extend_from_slice(b"abc");
+        assert_eq!(read_field(&mut data.as_slice(), 3).unwrap(), b"abc");
+        assert!(read_field(&mut data.as_slice(), 2).is_err());
+        assert!(read_field(&mut &data[..10], 3).is_err());
+        assert!(read_field(&mut &0u64.to_le_bytes()[..], 3).is_err());
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn beta_installations_accept_the_first_patch_release() -> Result<()> {
+        let records = [release("v0.1.0", "jiyi-recovery_0.1.0-1_amd64.deb")];
+        for old in ["0.1.0~beta1-1", "0.1.0~beta2-1"] {
+            let chosen = best_release(&records, "amd64", old, true, compare_versions)?.unwrap();
+            assert_eq!(chosen.version, "0.1.0");
+        }
+        assert!(best_release(&records, "amd64", "0.1.0-1", false, compare_versions)?.is_none());
+        Ok(())
+    }
     #[test]
     fn release_tag_matches_the_package_builder() {
         let tag = format!("v{VERSION}");

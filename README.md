@@ -20,13 +20,13 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/版本-0.1.0--Beta--1-blue" alt="版本">
+  <a href="https://github.com/backkomtom/jiyi-recovery/releases/latest"><img src="https://img.shields.io/github/v/release/backkomtom/jiyi-recovery?label=%E7%89%88%E6%9C%AC&amp;color=blue&amp;sort=date" alt="最新版本"></a>
   <img src="https://img.shields.io/badge/平台-Linux%20x86__64%20%7C%20ARM64%20%7C%20LoongArch64%20%7C%20MIPS64-blue" alt="平台">
   <img src="https://img.shields.io/badge/许可-PolyForm%20Noncommercial%201.0.0-orange" alt="许可">
   <img src="https://img.shields.io/badge/实现-Rust-yellow" alt="实现语言">
 </p>
 
-> ⚠️ **当前版本为测试版 `0.1.0-Beta-2`**。项目仍在进一步开发中，相关功能、界面和文件格式可能不断调整、优化或变更，请关注[发布记录](https://github.com/backkomtom/jiyi-recovery/releases)。恢复前请先停止向来源磁盘写入；重要数据请提前备份。
+> ⚠️ **当前版本 `v0.1.0`**，本次更新主要修复恢复与升级过程中的问题。[查看发布记录](https://github.com/backkomtom/jiyi-recovery/releases/latest)。恢复前请先停止向来源磁盘写入；重要数据请提前备份。
 
 ---
 
@@ -51,7 +51,7 @@
 
 ## 使用许可
 
-本项目当前为**非收费的公开测试版本**，目前不收取任何费用，也**暂不接受任何形式的赞助、捐赠或打赏**。
+本项目**免费提供**，目前**暂不接受任何形式的赞助、捐赠或打赏**。
 
 原创代码、界面设计和文档依据 [PolyForm Noncommercial License 1.0.0](LICENSE) 提供，允许个人及该许可规定的非商业用途使用、修改和分发。**选择这一授权方式，是为了在公开源码供学习、审查和测试的同时，防止他人未经授权复制或修改后用于售卖、收费分发或其他商业用途；商业使用需另行取得维护者书面授权**（请通过 [GitHub Issues](https://github.com/backkomtom/jiyi-recovery/issues) 联系）。本项目属于 source-available 软件，**不是 OSI 认可的开源许可证**。
 
@@ -106,7 +106,7 @@
 
 辑佚适配常见国产 Linux 桌面环境，不绑定特定发行版或桌面环境；具体兼容性取决于系统 glibc 版本和桌面图形环境。
 
-> ⚠️ 目前为测试版本，欢迎在 [Issues](https://github.com/backkomtom/jiyi-recovery/issues) 反馈问题（请注明系统版本和处理器架构；提交前请隐去个人与设备信息）。
+> 欢迎在 [Issues](https://github.com/backkomtom/jiyi-recovery/issues) 反馈问题（请注明系统版本和处理器架构；提交前请隐去个人与设备信息）。
 
 **第一步：查询当前架构**，在终端运行：
 
@@ -118,11 +118,11 @@ getconf GNU_LIBC_VERSION
 
 | 处理器架构 | 适用硬件 | 安装包（[全部发布文件](https://github.com/backkomtom/jiyi-recovery/releases)） |
 | --- | --- | --- |
-| `x86_64` / `amd64` | 常见 64 位 x86 处理器 | [**jiyi-recovery_0.1.0.beta2-1_amd64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0-Beta-2/jiyi-recovery_0.1.0.beta2-1_amd64.deb) |
-| `aarch64` / `arm64` | 64 位 ARM 处理器 | [**jiyi-recovery_0.1.0.beta2-1_arm64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0-Beta-2/jiyi-recovery_0.1.0.beta2-1_arm64.deb) |
-| `loongarch64` / `loong64` | LoongArch64 处理器（LP64D ABI v1，glibc ≥ 2.36） | [**jiyi-recovery_0.1.0.beta2-1_loong64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0-Beta-2/jiyi-recovery_0.1.0.beta2-1_loong64.deb) |
-| `mips64el` | MIPS64r2 小端（N64） | [**jiyi-recovery_0.1.0.beta2-1_mips64el.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0-Beta-2/jiyi-recovery_0.1.0.beta2-1_mips64el.deb) |
-| `mips64` | MIPS64r2 大端（N64） | [**jiyi-recovery_0.1.0.beta2-1_mips64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0-Beta-2/jiyi-recovery_0.1.0.beta2-1_mips64.deb) |
+| `x86_64` / `amd64` | 常见 64 位 x86 处理器 | [**jiyi-recovery_0.1.0-1_amd64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0/jiyi-recovery_0.1.0-1_amd64.deb) |
+| `aarch64` / `arm64` | 64 位 ARM 处理器 | [**jiyi-recovery_0.1.0-1_arm64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0/jiyi-recovery_0.1.0-1_arm64.deb) |
+| `loongarch64` / `loong64` | LoongArch64 处理器（LP64D ABI v1，glibc ≥ 2.36） | [**jiyi-recovery_0.1.0-1_loong64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0/jiyi-recovery_0.1.0-1_loong64.deb) |
+| `mips64el` | MIPS64r2 小端（N64） | [**jiyi-recovery_0.1.0-1_mips64el.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0/jiyi-recovery_0.1.0-1_mips64el.deb) |
+| `mips64` | MIPS64r2 大端（N64） | [**jiyi-recovery_0.1.0-1_mips64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0/jiyi-recovery_0.1.0-1_mips64.deb) |
 
 > LoongArch64 旧 ABI、MIPS N32 和 MIPS Release 6 需要各自匹配的构建环境；使用 `loongarch64` 作为包架构名的系统还需核对加载器和 ABI。
 
@@ -130,7 +130,7 @@ getconf GNU_LIBC_VERSION
 
 ```bash
 arch=$(dpkg --print-architecture)
-deb="jiyi-recovery_0.1.0.beta2-1_$arch.deb"
+deb="jiyi-recovery_0.1.0-1_$arch.deb"
 
 # 建议与 SHA256SUMS 放在同一目录后先校验
 sha256sum --check --ignore-missing SHA256SUMS
@@ -148,7 +148,7 @@ jiyi-recover accept-license        # 阅读用户协议与隐私政策
 ```
 
 > **安装提示**：
-> * 文件名中的版本使用 `.`（如 `0.1.0.beta2-1`），包内 `Version` 字段为 `0.1.0~beta2-1`，这是正常的；
+> * 本版 DEB 版本为 `0.1.0-1`。已安装 Beta-1 或 Beta-2 的用户可以在“关于”中检查更新，也可以用上面的命令直接升级。
 > * 如果图形安装器提示“安装包损坏”，请先核对 `ls -l` 文件大小和 `sha256sum`；确认文件完整后，使用终端 `sudo apt install ./文件名.deb` 安装。部分系统提示 `_apt` 无法访问桌面文件属于常见警告，不影响安装；
 > * 若系统安全中心拦截未签名应用，请在测试机中按系统提示开启开发者模式或允许可信来源后再安装；
 > * 使用普通桌面账户启动，访问受限设备时由系统弹窗单独授权；
@@ -159,8 +159,8 @@ jiyi-recover accept-license        # 阅读用户协议与隐私政策
 便携包无需安装，解压即可运行；完整说明（内存工作区、启动方式、与安装版的差异和使用限制）见 [Live 便携模式](#live-便携模式内存运行)。
 
 ```bash
-# 从 Releases 页面下载对应架构的 jiyi-live_0.1.0-Beta-2_<arch>.tar.gz
-tar -xzf jiyi-live_0.1.0-Beta-2_*.tar.gz
+# 从 Releases 页面下载对应架构的 jiyi-live_0.1.0_<arch>.tar.gz
+tar -xzf jiyi-live_0.1.0_*.tar.gz
 ./jiyi-live/start.sh
 ```
 
@@ -174,7 +174,7 @@ tar -xzf jiyi-live_0.1.0-Beta-2_*.tar.gz
 
 ### 启动方式
 
-- **便携包**：下载与架构匹配的 `jiyi-live_0.1.0-Beta-2_<arch>.tar.gz`，解压到允许执行程序的文件系统后运行 `./jiyi-live/start.sh`。启动脚本根据处理器和字节序自动选择 `engines/` 中的对应程序，并自动附加 `--live`。
+- **便携包**：下载与架构匹配的 `jiyi-live_0.1.0_<arch>.tar.gz`，解压到允许执行程序的文件系统后运行 `./jiyi-live/start.sh`。启动脚本根据处理器和字节序自动选择 `engines/` 中的对应程序，并自动附加 `--live`。
 - **安装版进入 Live 模式**：运行 `jiyi-recovery --live`；也可以使用命令行 `jiyi-recover --live --agree ...`。
 - **命令行操作**：`./jiyi-live/start.sh --cli --agree self-test`；Live 模式每次操作都需传入 `--live --agree`（便携启动脚本已自动添加 `--live`）。
 - 精简系统缺少 `lsblk` 时，程序会从 `/sys/block` 和 `/proc` 读取设备与挂载信息；便携版通过系统 GIO 和 UDisks2 只读访问受限块设备，安装版则通过 PolicyKit 只读助手授权。

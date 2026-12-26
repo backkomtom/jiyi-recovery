@@ -116,8 +116,7 @@ RUSTC_BOOTSTRAP=1 RUSTFLAGS='-C target-cpu=mips64r2' \
 
 ```sh
 cargo build --locked --release -p xtask
-arches=amd64,arm64,loong64,mips64el,mips64
-target/release/xtask all --arch "$arches" --output-dir dist
+target/release/xtask all --arch all --output-dir dist
 ```
 
 | 发布文件 | 用途 |
@@ -128,11 +127,10 @@ target/release/xtask all --arch "$arches" --output-dir dist
 
 `packaging/deb.rs` 将 Cargo 版本 `0.1.0` 转为 DEB 版本 `0.1.0-1`。发布标签与标题均用 `v0.1.0`，末尾的 Debian 修订号只用于软件包。`dpkg` 将本版排在 `0.1.0~beta2-1` 之后。安装包使用 `X-Jiyi-Channel: 1`，支持同一通道直接升级。
 
-需要单独生成某类产物时，可以使用以下命令。
+发布时只上传一份五架构 Live 包。单架构构建用于本机调试和验证，可用以下命令单独生成 DEB。
 
 ```sh
 cargo xtask package --arch arm64 --output-dir dist/single
-cargo xtask portable --arch arm64 --output-dir dist/single
 cargo xtask checksums --dir dist/single
 ```
 
@@ -178,14 +176,13 @@ tar -xzf dist/jiyi-live_0.1.0_amd64-arm64-loong64-mips64el-mips64.tar.gz
 
 ## GitHub Actions 与容器构建
 
-[Linux packages 工作流](../.github/workflows/release.yml) 在向 `main` 推送、推送 `v*` 标签、提交拉取请求或手动触发时构建五个独立任务。每个任务用 `cargo metadata` 读取 `jiyi-cli` 的版本，核对桌面和命令行入口的 `--version` 输出。
+[Linux packages 工作流](../.github/workflows/release.yml) 在向 `main` 推送、推送 `v*` 标签、提交拉取请求或手动触发时运行五个架构构建任务和一个汇总任务。每个架构任务用 `cargo metadata` 读取 `jiyi-cli` 的版本，核对桌面和命令行入口的 `--version` 输出。
 
 - amd64 和 arm64 使用对应架构的 Linux 运行器，构建 CLI 后运行工作区测试与 CPU 离屏界面检查，并调用便携版入口检查版本和自检。
 - amd64 任务还会核对格式、Clippy 和许可汇总。工作流使用固定提交版本的 Actions，跨架构验证容器按镜像摘要选取。
 - loong64 和两种 MIPS64 使用交叉编译。工作流在 Debian 容器内准备 QEMU 用户态模拟器和对应系统库，检查 CLI 与桌面程序的 `--version`。该命令在图形初始化前返回，窗口和设备授权仍需在目标桌面验证。
-- 每个任务使用 `xtask inspect` 与 `dpkg-deb` 检查包，核对 glibc 声明、安装版与便携版程序内容、SHA-256，再上传 `jiyi-linux-<架构>` 构建产物。每份产物包含单架构安装包、单架构便携包及该任务的摘要清单。
-
-需要一次下载覆盖所有架构时，可把各便携包解压到各自的工作目录，将 `JIYI_BIN_DIR_*` 指向相应的 `jiyi-live/engines/<目录>`，然后在同一版本源码树上重新执行五目标打包命令。
+- 各架构任务上传的 `jiyi-linux-<架构>` 仅包含对应的 DEB 和校验清单。汇总任务校验同一次运行的五个 DEB，解出各自的程序，用 `xtask portable --arch all` 打出一个通用 Live 包。解压后逐字节比对全部 15 个程序，并从通用包启动 CLI 自检。
+- 发布时下载汇总产物 `jiyi-release`，检查五个 DEB、一个 `jiyi-live_*.tar.gz` 和 `SHA256SUMS`。缺任一架构或存在多个 Live 包时先修复构建，再发布。使用 Docker 单架构构建时，也应先备齐同一提交的五套程序，按上文设置 `JIYI_BIN_DIR_*` 统一打包。
 
 本机也可用 Docker Buildx 运行[原生构建镜像](../packaging/Dockerfile)。默认构建镜像为 `rust:1.97.1-bookworm`，可通过 `--build-arg BUILDER_IMAGE=...` 指定提供 Rust 和 dpkg 的目标平台镜像。原生构建的 glibc 下限取决于镜像系统库。
 
@@ -214,7 +211,7 @@ openssl pkey -in "$HOME/jiyi-release-key.pem" -pubout \
 
 私钥只保存在离线介质或受密码保护的安全位置，不要提交到仓库或放入发布包。更换密钥后，已安装版本仍会使用其内置的旧公钥，无法验证新密钥签名的更新；请在首次公开发布前完成密钥切换。
 
-安装版将公钥放到 `/usr/lib/jiyi-recovery/release-public.pem`。后续更新使用已安装版本的公钥验证签名。先汇总同一版本的所有安装包、便携包及其他发布附件，再生成一份总清单。不同任务下载的同名清单仅覆盖各自的附件。
+安装版将公钥放到 `/usr/lib/jiyi-recovery/release-public.pem`。后续更新使用已安装版本的公钥验证签名。将汇总产物解压到空目录，校验摘要后放入对应提交的源码 ZIP 和发布公钥，再重新生成一份总清单并签名。
 
 ```sh
 cargo xtask checksums --dir dist
@@ -224,7 +221,7 @@ openssl dgst -sha256 -verify packaging/release-public.pem \
   -signature dist/SHA256SUMS.sig dist/SHA256SUMS
 ```
 
-在 GitHub 创建 `v0.1.0` Release，将标题设为同名版本号并设为 Latest，上传保留原名的 DEB、便携包、源码包、`SHA256SUMS` 和 `SHA256SUMS.sig`。更换附件后应重新生成并签署清单。工作流的上传目标是 Actions 构建产物，签名和发布由维护者完成。
+在 GitHub 创建 `v0.1.0` Release，将标题设为同名版本号并设为 Latest，上传五个独立 DEB、一个五架构通用 Live 包、源码包、`release-public.pem`、`SHA256SUMS` 和 `SHA256SUMS.sig`。更换附件后应重新生成并签署清单。工作流的上传目标是 Actions 构建产物，签名和发布由维护者完成。
 
 安装版在设置中点击“检查更新”后，通过 GitHub Releases 查询当前项目。仓库私有时，应用的匿名查询无法取得发布信息。项目公开且 Issues 可用后，用户可在设置中点击“GitHub Issues”打开问题页。
 

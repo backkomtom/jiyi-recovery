@@ -156,11 +156,10 @@ jiyi-recover accept-license        # 阅读用户协议与隐私政策
 
 ### Live 便携版（免安装）
 
-便携包无需安装，解压即可运行；完整说明（内存工作区、启动方式、与安装版的差异和使用限制）见 [Live 便携模式](#live-便携模式内存运行)。
+下载 [**五架构通用 Live 包**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.0/jiyi-live_0.1.0_amd64-arm64-loong64-mips64el-mips64.tar.gz)，同一份压缩包可在 x86_64、ARM64、LoongArch64 和 MIPS64 大小端系统上使用。解压即可运行，完整说明（内存工作区、启动方式、与安装版的差异和使用限制）见 [Live 便携模式](#live-便携模式内存运行)。
 
 ```bash
-# 从 Releases 页面下载对应架构的 jiyi-live_0.1.0_<arch>.tar.gz
-tar -xzf jiyi-live_0.1.0_*.tar.gz
+tar -xzf jiyi-live_0.1.0_amd64-arm64-loong64-mips64el-mips64.tar.gz
 ./jiyi-live/start.sh
 ```
 
@@ -174,7 +173,7 @@ tar -xzf jiyi-live_0.1.0_*.tar.gz
 
 ### 启动方式
 
-- **便携包**：下载与架构匹配的 `jiyi-live_0.1.0_<arch>.tar.gz`，解压到允许执行程序的文件系统后运行 `./jiyi-live/start.sh`。启动脚本根据处理器和字节序自动选择 `engines/` 中的对应程序，并自动附加 `--live`。
+- **便携包**：将通用包解压到允许执行程序的文件系统后运行 `./jiyi-live/start.sh`。启动脚本根据处理器和字节序自动选择 `engines/` 中的对应程序，并自动附加 `--live`。
 - **安装版进入 Live 模式**：运行 `jiyi-recovery --live`；也可以使用命令行 `jiyi-recover --live --agree ...`。
 - **命令行操作**：`./jiyi-live/start.sh --cli --agree self-test`；Live 模式每次操作都需传入 `--live --agree`（便携启动脚本已自动添加 `--live`）。
 - 精简系统缺少 `lsblk` 时，程序会从 `/sys/block` 和 `/proc` 读取设备与挂载信息；便携版通过系统 GIO 和 UDisks2 只读访问受限块设备，安装版则通过 PolicyKit 只读助手授权。
@@ -341,7 +340,7 @@ cargo build --locked -p jiyi-cli --target-dir target
 JIYI_TEST_RENDERER=cpu cargo test --locked --workspace -- --test-threads=1
 ```
 
-- 本机打包：`JIYI_BIN_DIR_AMD64=target/release cargo xtask all --arch amd64 --output-dir dist`
+- 发布打包：备齐五个目标后执行 `cargo xtask all --arch all --output-dir dist`，生成五个独立 DEB 和一个通用 Live 包。
 - 交叉编译五个 Linux 目标、生成 DEB/便携包、测试、签名与发布流程见[构建与发布指南](docs/BUILDING.md)；
 - 架构与模块说明见[架构指南](docs/ARCHITECTURE.md)；
 - 界面与设计说明见[界面设计](docs/UI_DESIGN.md)；

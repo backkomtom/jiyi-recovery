@@ -122,18 +122,14 @@ jobs:
       - name: Verify packages, ABI and checksums
         run: |
           cargo build --locked -p xtask
-          target/debug/xtask all --arch "$ARCH" --output-dir dist
+          target/debug/xtask package --arch "$ARCH" --output-dir dist
+          target/debug/xtask checksums --dir dist
           deb=(dist/jiyi-recovery_*_"$ARCH".deb)
           target/debug/xtask inspect "${deb[0]}"
           test "$(dpkg-deb -f "${deb[0]}" Architecture)" = "$ARCH"
           test "$(dpkg-deb -f "${deb[0]}" X-Jiyi-Channel)" = 1
           dpkg-deb -f "${deb[0]}" Depends | grep -F "libc6 (>= $GLIBC)"
           dpkg-deb -x "${deb[0]}" "$RUNNER_TEMP/package"
-          tar -xzf dist/jiyi-live_*_"$ARCH".tar.gz -C "$RUNNER_TEMP"
-          for program in jiyi-recover jiyi-recovery jiyi-device; do
-            cmp "$RUNNER_TEMP/package/usr/lib/jiyi-recovery/$program" \
-                "$RUNNER_TEMP/jiyi-live/engines/${TARGET%%-*}/$program"
-          done
           version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "jiyi-cli").version')
           if [[ $GITHUB_REF_TYPE == tag ]]; then
             test "$GITHUB_REF_NAME" = "v$version"
@@ -145,7 +141,10 @@ jobs:
       - name: Smoke-test native portable launcher and recovery engine
         if: matrix.native
         run: |
+          mkdir -p "$RUNNER_TEMP/jiyi-live/engines"
+          ln -s "$RUNNER_TEMP/package/usr/lib/jiyi-recovery" "$RUNNER_TEMP/jiyi-live/engines/${TARGET%%-*}"
           start="$RUNNER_TEMP/jiyi-live/start.sh"
+          install -m755 packaging/start.sh "$start"
           test "$("$start" --version)" = "$VERSION"
           test "$("$start" --cli --version)" = "$VERSION"
           "$start" --cli --agree self-test
@@ -172,6 +171,62 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: jiyi-linux-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Five DEBs and one universal Live archive
+    needs: linux
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: jiyi-linux-*
+          path: packages
+      - name: Assemble Live from the verified packages of this run
+        run: |
+          cargo build --locked --release -p xtask
+          mkdir dist
+          declare -A machines=(
+            [amd64]=x86_64 [arm64]=aarch64 [loong64]=loongarch64
+            [mips64el]=mips64el [mips64]=mips64
+          )
+          for arch in "${!machines[@]}"; do
+            dir="packages/jiyi-linux-$arch"
+            (cd "$dir" && sha256sum --check SHA256SUMS)
+            deb=("$dir"/jiyi-recovery_*_"$arch".deb)
+            test "${#deb[@]}" -eq 1
+            test "$(dpkg-deb -f "${deb[0]}" Architecture)" = "$arch"
+            dpkg-deb -x "${deb[0]}" "$RUNNER_TEMP/$arch"
+            export "JIYI_BIN_DIR_${arch^^}=$RUNNER_TEMP/$arch/usr/lib/jiyi-recovery"
+            cp "${deb[0]}" dist/
+          done
+          target/release/xtask portable --arch all --output-dir dist
+          archives=(dist/jiyi-live_*.tar.gz)
+          test "${#archives[@]}" -eq 1
+          tar -xzf "${archives[0]}" -C "$RUNNER_TEMP"
+          live="$RUNNER_TEMP/jiyi-live"
+          for arch in "${!machines[@]}"; do
+            for program in jiyi-recovery jiyi-recover jiyi-device; do
+              binary="$live/engines/${machines[$arch]}/$program"
+              test -x "$binary"
+              cmp "$RUNNER_TEMP/$arch/usr/lib/jiyi-recovery/$program" "$binary"
+            done
+          done
+          "$live/start.sh" --cli --agree self-test
+          target/release/xtask checksums --dir dist
+          cd dist
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: jiyi-release
           path: dist/
           if-no-files-found: error
           compression-level: 0

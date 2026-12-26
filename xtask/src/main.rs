@@ -1,7 +1,7 @@
 //! 辑佚构建工具（纯 Rust）：打包 Debian 安装包、便携包与校验清单。
 //!
 //! 用法（在工作区根目录）：
-//!   cargo xtask package --arch all --output-dir dist      # 四架构独立安装包
+//!   cargo xtask package --arch all --output-dir dist      # 五架构独立安装包
 //!   cargo xtask package --arch arm64 --output-dir dist
 //!   cargo xtask portable --arch all --output-dir dist
 //!   cargo xtask checksums --dir dist

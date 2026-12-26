@@ -85,7 +85,7 @@ JIYI_REDUCE_MOTION=1 cargo test --locked -p jiyi-ui --test interact -- --test-th
 | LoongArch64 LP64D 对象 ABI v1 | 交叉编译后在 QEMU 用户态执行桌面与 CLI 的 `--version`。 |
 | MIPS64 N64 小端、MIPS64 N64 大端 | 大小端独立构建，各自使用匹配的 QEMU 用户态模拟器和系统库执行两个入口的 `--version`。 |
 
-各任务都检查 DEB 结构、架构和 glibc 声明，逐个比较安装包与便携包中的三个程序，再校验 `SHA256SUMS`。`--version` 在窗口初始化前返回。真实图形后端、设备驱动、桌面授权、输入法和安装行为需在目标机另行验收。合成 ELF 用例只检查打包逻辑。
+各任务检查 DEB 结构、架构、glibc 声明与摘要。汇总任务从同一次运行的五个 DEB 生成一个 Live 包，解压后逐个比对五套桌面程序、CLI 和只读助手，在 x86_64 上从通用包运行 CLI 自检。确认 `jiyi-release` 中恰有五个 DEB、一个 Live 压缩包和一份覆盖这六个文件的 `SHA256SUMS`。`--version` 在窗口初始化前返回。真实图形后端、设备驱动、桌面授权、输入法和安装行为需在目标机另行验收。合成 ELF 用例只检查打包逻辑。
 
 本地检查已生成的文件时，以下示例采用 `dist/` 下的 x86_64 安装包。其他目标使用对应的实际文件名。`xtask inspect` 读取包结构和 ELF 头，签名检查按[签名与发布更新](docs/BUILDING.md#签名与发布更新)执行。
 

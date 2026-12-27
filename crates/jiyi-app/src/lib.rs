@@ -51,7 +51,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 /// 当前版本号（同时用于桌面界面、命令行、报告与会话）。
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 用户协议版本：条款实质变更时递增。
-pub const POLICY: &str = "2";
+pub const POLICY: &str = "3";
 /// 用户协议与隐私政策全文（界面与命令行共用同一份文本）。
 /// 原文中的 `**重点**` 标记供桌面端渲染加黑；命令行与纯文本显示使用 [`plain_terms`]。
 pub const TERMS: &str = concat!(

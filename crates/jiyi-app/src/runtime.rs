@@ -206,8 +206,10 @@ mod tests {
         assert!(!current_consent(&v));
         v["schema"] = json!(CONSENT_SCHEMA);
         assert!(current_consent(&v));
-        v["version"] = json!("1");
-        assert!(!current_consent(&v));
+        for old in ["1", "2"] {
+            v["version"] = json!(old);
+            assert!(!current_consent(&v));
+        }
         v["version"] = json!(POLICY);
         v["sha256"] = json!(hex("old"));
         assert!(!current_consent(&v));

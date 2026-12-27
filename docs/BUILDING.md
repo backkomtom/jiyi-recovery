@@ -1,6 +1,6 @@
 # 辑佚数据恢复 · Linux 构建与发布
 
-本文对应 `0.1.5-Beta-1`。所有命令从仓库根目录执行，使用 POSIX shell。开发调试可用 Linux 或 macOS，安装包和便携包面向 64 位 Linux。下文介绍本机编译、五个目标的交叉编译和打包发布。
+本文对应 `0.1.5`。所有命令从仓库根目录执行，使用 POSIX shell。开发调试可用 Linux 或 macOS，安装包和便携包面向 64 位 Linux。下文介绍本机编译、五个目标的交叉编译和打包发布。
 
 ## 目标系统与 ABI
 
@@ -121,11 +121,11 @@ target/release/xtask all --arch all --output-dir dist
 
 | 发布文件 | 用途 |
 | --- | --- |
-| `jiyi-recovery_0.1.5.beta1-1_<架构>.deb` | 每种架构一份，包含桌面程序、CLI、只读助手、授权策略、桌面入口、图标、手册和许可 |
-| `jiyi-live_0.1.5-Beta-1_amd64-arm64-loong64-mips64el-mips64.tar.gz` | 单个便携包，内含五套程序及启动脚本 |
+| `jiyi-recovery_0.1.5-1_<架构>.deb` | 每种架构一份，包含桌面程序、CLI、只读助手、授权策略、桌面入口、图标、手册和许可 |
+| `jiyi-live_0.1.5_amd64-arm64-loong64-mips64el-mips64.tar.gz` | 单个便携包，内含五套程序及启动脚本 |
 | `SHA256SUMS` | 当前输出目录的文件摘要，供下载校验与更新签名使用 |
 
-`packaging/deb.rs` 将 Cargo 版本 `0.1.5-Beta-1` 转为 DEB 版本 `0.1.5~beta1-1`。发布标签与标题均用 `v0.1.5-Beta-1`，末尾的 Debian 修订号只用于软件包。`dpkg` 将本版排在 `0.1.4-1` 之后、`0.1.5-1` 之前。安装包使用 `X-Jiyi-Channel: 1`，支持同一通道直接升级。
+`packaging/deb.rs` 将 Cargo 版本 `0.1.5` 转为 DEB 版本 `0.1.5-1`。发布标签与标题均用 `v0.1.5`，末尾的 Debian 修订号只用于软件包。`dpkg` 将本版排在 `0.1.4-1` 和 `0.1.5~beta1-1` 之后。安装包使用 `X-Jiyi-Channel: 1`，支持同一通道直接升级。
 
 发布时只上传一份五架构 Live 包。单架构构建用于本机调试和验证，可用以下命令单独生成 DEB。
 
@@ -153,7 +153,7 @@ macOS 可在 `dist` 中运行 `shasum -a 256 -c SHA256SUMS`。在目标机查看
 
 ```sh
 arch=$(dpkg --print-architecture)
-deb="./dist/jiyi-recovery_0.1.5.beta1-1_$arch.deb"
+deb="./dist/jiyi-recovery_0.1.5-1_$arch.deb"
 dpkg-deb -f "$deb" Package Version Architecture Depends
 sudo apt install "$deb"
 jiyi-recovery --version
@@ -166,7 +166,7 @@ jiyi-recover accept-license
 便携版解压到允许执行程序的文件系统。`start.sh` 根据 CPU、字节序和 LoongArch 用户空间标志选择程序，自动添加 `--live`。Live 模式每次确认协议，暂停更新和设置保存。启动脚本使用 `sh`、`uname`、`dirname`、`od` 和 `tr`。在待恢复来源之外的目录运行以下命令。
 
 ```sh
-tar -xzf dist/jiyi-live_0.1.5-Beta-1_amd64-arm64-loong64-mips64el-mips64.tar.gz
+tar -xzf dist/jiyi-live_0.1.5_amd64-arm64-loong64-mips64el-mips64.tar.gz
 ./jiyi-live/start.sh --version
 ./jiyi-live/start.sh --cli --version
 ./jiyi-live/start.sh --cli accept-license
@@ -209,7 +209,7 @@ openssl pkey -in "$HOME/jiyi-release-key.pem" -pubout \
   -out packaging/release-public.pem
 ```
 
-私钥只保存在离线介质或受密码保护的安全位置，不要提交到仓库或放入发布包。轮换密钥、原密钥遗失或疑似泄露时，请在发布记录说明原因、受影响的版本和新公钥文件的 SHA-256 指纹，并通过独立的可信渠道提供核对方式。旧安装版使用原公钥，遇到新签名会停止更新。用户核实新公钥后可手动下载并验签。
+私钥只保存在离线介质或受密码保护的安全位置，不要提交到仓库或放入发布包。轮换密钥、原密钥遗失或疑似泄露时，请在发布记录说明原因、受影响的版本和新公钥文件的 SHA-256 指纹，并通过独立的可信渠道提供核对方式。旧安装版使用原公钥，遇到新签名会停止更新。检查更新时若 GitHub 提供公钥附件 SHA-256，v0.1.5 起会提前提示不匹配。请在换钥公告附上[覆盖安装步骤](../README.md#更新与签名异常)。确认新公钥指纹后须验证清单签名与软件包摘要，再退出旧版覆盖安装。
 
 安装版将公钥放到 `/usr/lib/jiyi-recovery/release-public.pem`。后续更新使用已安装版本的公钥验证签名。将汇总产物解压到空目录，校验摘要后放入对应提交的源码 ZIP 和发布公钥，再重新生成一份总清单并签名。
 
@@ -221,8 +221,8 @@ openssl dgst -sha256 -verify packaging/release-public.pem \
   -signature dist/SHA256SUMS.sig dist/SHA256SUMS
 ```
 
-在 GitHub 创建 `v0.1.5-Beta-1` Release，将标题设为同名版本号并勾选预发布，Latest 指向稳定版 `v0.1.4`，上传五个独立 DEB、一个五架构通用 Live 包、源码包、`release-public.pem`、`SHA256SUMS` 和 `SHA256SUMS.sig`。更换附件后应重新生成并签署清单。工作流的上传目标是 Actions 构建产物，签名和发布由维护者完成。
+在 GitHub 创建 `v0.1.5` Release，标题只写 `v0.1.5`，作为稳定版设为 Latest，上传五个独立 DEB、一个五架构通用 Live 包、源码包、`release-public.pem`、`SHA256SUMS` 和 `SHA256SUMS.sig`。更换附件后应重新生成并签署清单。工作流的上传目标是 Actions 构建产物，签名和发布由维护者完成。
 
-安装版在设置中点击“检查更新”后，通过 GitHub Releases 查询当前项目。仓库私有时，应用的匿名查询无法取得发布信息。项目公开且 Issues 可用后，用户可在设置中点击“GitHub Issues”打开问题页。
+安装版在设置中点击“检查更新”后，通过 GitHub Releases 查询当前项目。仓库私有时，应用的匿名查询无法取得发布信息。本项目目前公开，用户可在设置中点击“GitHub Issues”打开问题页。
 
 稳定版使用 `vX.Y.Z`，Beta 使用 `vX.Y.Z-Beta-N` 并在 GitHub 标记为预发布，Latest 指向稳定版。默认只检查稳定版，手动勾选包含 Beta 时检查最近十个 Release。安装包名、版本和目标架构需对应。下载与安装分别由用户确认。核验签名、摘要、发布通道和包元数据后交给系统授权安装。每个 DEB 的下载上限为 32 MiB。

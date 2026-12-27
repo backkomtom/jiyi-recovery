@@ -9,6 +9,7 @@ pub const PROJECT: &str = env!("CARGO_PKG_REPOSITORY");
 pub const RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
 pub const ISSUES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues");
 const API: &str = "https://api.github.com/repos/backkomtom/jiyi-recovery/releases";
+pub const INSTALLED_KEY: &str = "/usr/lib/jiyi-recovery/release-public.pem";
 const PACKAGE_LIMIT: u64 = 32 * MIB;
 
 // pkexec forwards these helper exit codes to the desktop process.
@@ -16,12 +17,15 @@ const PACKAGE_LIMIT: u64 = 32 * MIB;
 pub enum VerificationError {
     Signature = 41,
     Digest = 42,
+    // Metadata warning only. Never used as an installer exit code.
+    KeyMismatch,
 }
 
 impl std::fmt::Display for VerificationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Signature => "发布签名验证失败，已停止更新。可能是发布密钥已轮换、清单与签名版本不一致，或文件损坏、被篡改。请前往 GitHub 查看换钥公告，核实公钥指纹后重新下载并验签。",
+            Self::Signature => "发布签名验证失败，已停止更新。可能已换钥或文件有误、被篡改。请到官方仓库查看公告并下载新版。经独立渠道核实公钥指纹、验签和核对摘要后，保存会话并退出，再覆盖安装。",
+            Self::KeyMismatch => "新版发布公钥与本机不符或无法读取，已停止更新。请到官方仓库查看换钥公告并下载新版。经独立渠道核实新公钥指纹、验签和核对摘要后，保存会话并退出，再覆盖安装。",
             Self::Digest => "安装包与已签名的清单不符，已停止更新。请从 GitHub 重新下载同一版本的安装包、清单和签名并核验。",
         })
     }
@@ -438,7 +442,7 @@ impl Stage {
         let signature = stage.folder.join("SHA256SUMS.sig");
         fs::write(&list, &sums)?;
         fs::write(&signature, sig)?;
-        let key = Path::new("/usr/lib/jiyi-recovery/release-public.pem");
+        let key = Path::new(INSTALLED_KEY);
         let valid = Command::new("/usr/bin/openssl")
             .args(["dgst", "-sha256", "-verify"])
             .arg(key)
@@ -743,6 +747,22 @@ fn release_records(response: &Value, allow_prerelease: bool) -> Result<&[Value]>
     Ok(records)
 }
 
+// The GitHub digest can warn about a rotation, never authorize a key.
+// Older releases without this metadata still require the installed key at verification.
+fn check_published_key(assets: &[Value], installed: Option<&str>) -> Result<()> {
+    for key in assets
+        .iter()
+        .filter(|asset| asset["name"] == "release-public.pem")
+    {
+        if let Some(digest) = field(key, "digest").strip_prefix("sha256:") {
+            if valid_hash(digest) && installed != Some(digest) {
+                return Err(VerificationError::KeyMismatch.into());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn best_release(
     releases: &[Value],
     arch: &str,
@@ -790,6 +810,8 @@ fn best_release(
     let Some((assets, name, tag)) = best else {
         return Ok(None);
     };
+    let installed_key = fs::read(INSTALLED_KEY).ok().map(hex);
+    check_published_key(assets, installed_key.as_deref())?;
     Ok(Some(Release {
         version: tag.trim_start_matches('v').to_owned(),
         beta: version.contains('~'),
@@ -810,6 +832,27 @@ mod tests {
             {"id":2,"size":128,"name":"SHA256SUMS"},
             {"id":3,"size":256,"name":"SHA256SUMS.sig"}
         ]})
+    }
+
+    #[test]
+    fn key_change_stops_only_the_selected_update() -> Result<()> {
+        let fingerprint = hex(b"test key");
+        let mut key = json!({"name": "release-public.pem"});
+        check_published_key(std::slice::from_ref(&key), None)?;
+        key["digest"] = json!(format!("sha256:{fingerprint}"));
+        check_published_key(std::slice::from_ref(&key), Some(&fingerprint))?;
+        let err = check_published_key(std::slice::from_ref(&key), Some(&hex(b"old"))).unwrap_err();
+        assert_eq!(err.downcast_ref(), Some(&VerificationError::KeyMismatch));
+        let mut old = release("v1.0.0", "jiyi-recovery_1.0.0-1_amd64.deb");
+        old["assets"].as_array_mut().unwrap().push(key);
+        let mut releases = [old, release("v2.0.0", "jiyi-recovery_2.0.0-1_amd64.deb")];
+        let select =
+            |rows: &[Value]| best_release(rows, "amd64", "0.1.0-1", false, |a, _, b| Ok(a > b));
+        assert_eq!(select(&releases)?.unwrap().version, "2.0.0");
+        releases[1]["assets"] = json!([{"name":"jiyi-recovery_2.0.0-1_arm64.deb"}]);
+        let error = select(&releases).err().unwrap();
+        assert_eq!(error.downcast_ref(), Some(&VerificationError::KeyMismatch));
+        Ok(())
     }
 
     #[test]

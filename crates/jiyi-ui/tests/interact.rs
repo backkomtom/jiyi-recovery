@@ -2367,7 +2367,20 @@ fn about_beta_opt_in_and_verification_recovery() {
     assert!(!d.app().update_beta);
     d.click_label(beta);
     assert!(d.app().update_beta && !d.app().busy());
+    let ctx = d.app().ctx.clone();
+    d.app_mut().finish_job(
+        JobDone::Update {
+            auto: true,
+            result: Err(VerificationError::KeyMismatch.into()),
+        },
+        &ctx,
+    );
+    assert!(d.app().toasts.last().unwrap().text.contains("覆盖安装"));
     for done in [
+        JobDone::Update {
+            auto: false,
+            result: Err(VerificationError::KeyMismatch.into()),
+        },
         JobDone::DownloadUpdate {
             result: Err(VerificationError::Signature.into()),
         },

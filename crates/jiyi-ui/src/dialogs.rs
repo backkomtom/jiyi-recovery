@@ -1953,7 +1953,7 @@ impl App {
             y += 34.0;
         }
         ui.add_space(10.0);
-        if let Ok(key) = std::fs::read("/usr/lib/jiyi-recovery/release-public.pem") {
+        if let Ok(key) = std::fs::read(update::INSTALLED_KEY) {
             let k = core::hex(&key);
             if !self.live && !k.is_empty() {
                 text(

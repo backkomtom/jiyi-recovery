@@ -1,7 +1,10 @@
 blank_issues_enabled: false
 contact_links:
+  - name: 个人信息请求与漏洞私密报告
+    url: https://github.com/backkomtom/jiyi-recovery/blob/main/SECURITY.md
+    about: 通过专用邮箱联系维护者或私密报告漏洞，请勿公开敏感信息。
   - name: 用户协议与隐私政策
-    url: https://github.com/backkomtom/jiyi-recovery/blob/main/assets/legal/agreement.txt
+    url: https://github.com/backkomtom/jiyi-recovery/tree/main/assets/legal
     about: 阅读用户协议、隐私政策和第三方许可声明。
   - name: 构建与发布文档
     url: https://github.com/backkomtom/jiyi-recovery/blob/main/docs/BUILDING.md

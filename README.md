@@ -3,7 +3,7 @@
 <p align="center">
   <strong><a href="https://github.com/backkomtom/jiyi-recovery/releases/latest">下载最新稳定版</a></strong> ·
   <a href="#下载安装">选择 DEB 安装包</a> ·
-  <a href="https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.4/jiyi-live_0.1.4_amd64-arm64-loong64-mips64el-mips64.tar.gz">下载五架构通用 Live 包</a> ·
+  <a href="https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/jiyi-live_0.1.5_amd64-arm64-loong64-mips64el-mips64.tar.gz">下载五架构通用 Live 包</a> ·
   <a href="#通过-github-api-下载">下载慢？试试 GitHub API</a>
 </p>
 
@@ -32,9 +32,10 @@
   <img src="https://img.shields.io/badge/实现-Rust-yellow" alt="实现语言">
 </p>
 
-> **[下载 v0.1.5-Beta-1 测试版](https://github.com/backkomtom/jiyi-recovery/releases/tag/v0.1.5-Beta-1)** · 修复麒麟 UKUI 桌面点击“打开目录”时误启动磁盘占用分析器的问题。安装版用户可在“关于”中勾选包含 Beta 测试版后检查更新。
-
-> ⚠️ **当前稳定版 `v0.1.4`**，改进全量深扫提前停止后的目录找回，修复 WPS 毫秒时间戳备份的同名分组。 [查看发布记录](https://github.com/backkomtom/jiyi-recovery/releases/latest)。恢复前请先停止向来源磁盘写入；重要数据请提前备份。
+> **[v0.1.5 已发布，请尽快升级](https://github.com/backkomtom/jiyi-recovery/releases/latest)**
+> 本次大幅修订了《用户协议》和《隐私政策》，升级后首次使用需重新阅读并确认。此前所有版本（含 Beta）已停止提供官方发行包下载、技术支持和安全修复。[查看停维公告与历版条款](#版本维护与协议历史)
+>
+> **如正在恢复数据，请先停止向来源磁盘写入。** 请在其他磁盘或 Live 环境使用新版。
 
 ---
 
@@ -61,7 +62,7 @@
 
 本项目**免费提供**，目前**暂不接受任何形式的赞助、捐赠或打赏**。
 
-原创代码、界面设计和文档依据 [PolyForm Noncommercial License 1.0.0](LICENSE) 提供，允许个人及该许可规定的非商业用途使用、修改和分发。**选择这一授权方式，是为了在公开源码供学习、审查和测试的同时，防止他人未经授权复制或修改后用于售卖、收费分发或其他商业用途；商业使用需另行取得维护者书面授权**（请通过 [GitHub Issues](https://github.com/backkomtom/jiyi-recovery/issues) 联系）。本项目属于 source-available 软件，**不是 OSI 认可的开源许可证**。
+维护者有权授权的原创代码、界面设计、图标和文档依据 [PolyForm Noncommercial License 1.0.0](LICENSE) 提供，允许个人及该许可规定的非商业用途使用、修改和分发。**选择这一授权方式，是为了在公开源码供学习、审查和测试的同时，防止他人未经授权复制或修改后用于售卖、收费分发或其他商业用途；超出许可范围的商业使用须另行取得相应权利人书面授权**（请通过 [ibackkomtom@outlook.com](mailto:ibackkomtom@outlook.com) 联系）。本项目属于 source-available 软件，**不是 OSI 认可的开源许可证**。
 
 第三方组件、字体和元数据遵循各自的许可，详见[软件许可与第三方声明](assets/legal/third-party.txt)与[用户协议](assets/legal/agreement.txt)。
 
@@ -126,11 +127,11 @@ getconf GNU_LIBC_VERSION
 
 | 处理器架构 | 适用硬件 | 安装包（[全部发布文件](https://github.com/backkomtom/jiyi-recovery/releases)） |
 | --- | --- | --- |
-| `x86_64` / `amd64` | 常见 64 位 x86 处理器 | [**jiyi-recovery_0.1.4-1_amd64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.4/jiyi-recovery_0.1.4-1_amd64.deb) |
-| `aarch64` / `arm64` | 64 位 ARM 处理器 | [**jiyi-recovery_0.1.4-1_arm64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.4/jiyi-recovery_0.1.4-1_arm64.deb) |
-| `loongarch64` / `loong64` | LoongArch64 处理器（LP64D ABI v1，glibc ≥ 2.36） | [**jiyi-recovery_0.1.4-1_loong64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.4/jiyi-recovery_0.1.4-1_loong64.deb) |
-| `mips64el` | MIPS64r2 小端（N64） | [**jiyi-recovery_0.1.4-1_mips64el.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.4/jiyi-recovery_0.1.4-1_mips64el.deb) |
-| `mips64` | MIPS64r2 大端（N64） | [**jiyi-recovery_0.1.4-1_mips64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.4/jiyi-recovery_0.1.4-1_mips64.deb) |
+| `x86_64` / `amd64` | 常见 64 位 x86 处理器 | [**jiyi-recovery_0.1.5-1_amd64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/jiyi-recovery_0.1.5-1_amd64.deb) |
+| `aarch64` / `arm64` | 64 位 ARM 处理器 | [**jiyi-recovery_0.1.5-1_arm64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/jiyi-recovery_0.1.5-1_arm64.deb) |
+| `loongarch64` / `loong64` | LoongArch64 处理器（LP64D ABI v1，glibc ≥ 2.36） | [**jiyi-recovery_0.1.5-1_loong64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/jiyi-recovery_0.1.5-1_loong64.deb) |
+| `mips64el` | MIPS64r2 小端（N64） | [**jiyi-recovery_0.1.5-1_mips64el.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/jiyi-recovery_0.1.5-1_mips64el.deb) |
+| `mips64` | MIPS64r2 大端（N64） | [**jiyi-recovery_0.1.5-1_mips64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/jiyi-recovery_0.1.5-1_mips64.deb) |
 
 > LoongArch64 旧 ABI、MIPS N32 和 MIPS Release 6 需要各自匹配的构建环境；使用 `loongarch64` 作为包架构名的系统还需核对加载器和 ABI。
 
@@ -144,9 +145,9 @@ getconf GNU_LIBC_VERSION
 (
   set -eu
   api=https://api.github.com/repos/backkomtom/jiyi-recovery/releases
-  file="jiyi-recovery_0.1.4-1_$(dpkg --print-architecture).deb"
-  # file="jiyi-live_0.1.4_amd64-arm64-loong64-mips64el-mips64.tar.gz"
-  release=$(curl -q -fsSL --proto '=https' --retry 3 "$api/tags/v0.1.4")
+  file="jiyi-recovery_0.1.5-1_$(dpkg --print-architecture).deb"
+  # file="jiyi-live_0.1.5_amd64-arm64-loong64-mips64el-mips64.tar.gz"
+  release=$(curl -q -fsSL --proto '=https' --retry 3 "$api/tags/v0.1.5")
   for name in SHA256SUMS SHA256SUMS.sig release-public.pem "$file"; do
     id=$(printf '%s' "$release" | jq -er --arg n "$name" '.assets[] | select(.name == $n) | .id')
     curl -q -fL --proto '=https' --retry 3 -C - -H 'Accept: application/octet-stream' \
@@ -160,12 +161,12 @@ getconf GNU_LIBC_VERSION
 
 ### 校验与安装
 
-使用浏览器下载时，请同时下载同一版本的 [SHA256SUMS](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.4/SHA256SUMS) 和 [SHA256SUMS.sig](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.4/SHA256SUMS.sig)，放到软件包所在目录。用已信任的公钥验证清单，再核对目标文件的摘要。已安装用户可使用下方的本机公钥路径。首次安装可下载[发布公钥](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.4/release-public.pem)（API 命令已一并下载）。用 `sha256sum release-public.pem` 计算指纹，通过可信渠道核实后，将 `key` 改为 `./release-public.pem`。
+使用浏览器下载时，请同时下载同一版本的 [SHA256SUMS](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/SHA256SUMS) 和 [SHA256SUMS.sig](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/SHA256SUMS.sig)，放到软件包所在目录。用已信任的公钥验证清单，再核对目标文件的摘要。已安装用户可使用下方的本机公钥路径。首次安装可下载[发布公钥](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/release-public.pem)（API 命令已一并下载）。用 `sha256sum release-public.pem` 计算指纹，通过可信渠道核实后，将 `key` 改为 `./release-public.pem`。
 
 ```bash
 key=/usr/lib/jiyi-recovery/release-public.pem
-file="jiyi-recovery_0.1.4-1_$(dpkg --print-architecture).deb"
-# file="jiyi-live_0.1.4_amd64-arm64-loong64-mips64el-mips64.tar.gz"
+file="jiyi-recovery_0.1.5-1_$(dpkg --print-architecture).deb"
+# file="jiyi-live_0.1.5_amd64-arm64-loong64-mips64el-mips64.tar.gz"
 openssl dgst -sha256 -verify "$key" -signature SHA256SUMS.sig SHA256SUMS &&
   awk -v name="$file" '$2 == name' SHA256SUMS | sha256sum --check -
 ```
@@ -173,7 +174,7 @@ openssl dgst -sha256 -verify "$key" -signature SHA256SUMS.sig SHA256SUMS &&
 确认显示 `Verified OK` 且所选文件的摘要校验通过后，再执行以下 DEB 安装命令。便携版请跳到 [Live 便携版](#live-便携版免安装)。
 
 ```bash
-sudo apt install "./jiyi-recovery_0.1.4-1_$(dpkg --print-architecture).deb"
+sudo apt install "./jiyi-recovery_0.1.5-1_$(dpkg --print-architecture).deb"
 jiyi-recovery
 ```
 
@@ -186,7 +187,7 @@ jiyi-recover accept-license        # 阅读用户协议与隐私政策
 ```
 
 > **安装提示**：
-> * 本版 DEB 版本为 `0.1.4-1`。已安装 v0.1.3、v0.1.2、v0.1.1、v0.1.0、Beta-1 或 Beta-2 的用户可以在“关于”中检查更新，也可以用上面的命令直接升级。
+> * 本版 DEB 版本为 `0.1.5-1`。使用旧版（含 v0.1.4 和 v0.1.5-Beta-1）的安装版用户可以在“关于”中检查更新，也可以用上面的命令直接升级。
 > * 如果图形安装器提示“安装包损坏”，请先核对 `ls -l` 文件大小和 `sha256sum`；确认文件完整后，使用终端 `sudo apt install ./文件名.deb` 安装。部分系统提示 `_apt` 无法访问桌面文件属于常见警告，不影响安装；
 > * 若系统安全中心拦截未签名应用，请在测试机中按系统提示开启开发者模式或允许可信来源后再安装；
 > * 使用普通桌面账户启动，访问受限设备时由系统弹窗单独授权；
@@ -204,14 +205,14 @@ sudo dpkg --no-act --refuse-hold --refuse-downgrade --install "./$file" &&
   dpkg-query -W -f='${Status} ${Version}\n' jiyi-recovery
 ```
 
-安装成功时应显示 `install ok installed 0.1.4-1`。重新打开辑佚即可使用新版更新器。
+安装成功时应显示 `install ok installed 0.1.5-1`。重新打开辑佚即可使用新版更新器。
 
 ### Live 便携版（免安装）
 
-下载 [**五架构通用 Live 包**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.4/jiyi-live_0.1.4_amd64-arm64-loong64-mips64el-mips64.tar.gz)，同一份压缩包可在 x86_64、ARM64、LoongArch64 和 MIPS64 大小端系统上使用。解压即可运行，完整说明（内存工作区、启动方式、与安装版的差异和使用限制）见 [Live 便携模式](#live-便携模式内存运行)。
+下载 [**五架构通用 Live 包**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/jiyi-live_0.1.5_amd64-arm64-loong64-mips64el-mips64.tar.gz)，同一份压缩包可在 x86_64、ARM64、LoongArch64 和 MIPS64 大小端系统上使用。解压即可运行，完整说明（内存工作区、启动方式、与安装版的差异和使用限制）见 [Live 便携模式](#live-便携模式内存运行)。
 
 ```bash
-tar -xzf jiyi-live_0.1.4_amd64-arm64-loong64-mips64el-mips64.tar.gz
+tar -xzf jiyi-live_0.1.5_amd64-arm64-loong64-mips64el-mips64.tar.gz
 ./jiyi-live/start.sh
 ```
 
@@ -221,13 +222,19 @@ GitHub Releases 里的预编译包由我（项目维护者 [backkomtom](https://
 
 如果你对预编译包的来源有顾虑，可以检出对应的版本标签，按[构建与发布指南](docs/BUILDING.md)自行编译打包。也可以把下面这段话交给自己的 AI 助手。
 
-> 请从 `backkomtom/jiyi-recovery` 检出 `v0.1.4`，先读 [AGENTS.md](AGENTS.md)、[构建与发布](docs/BUILDING.md)和[验收指南](TESTING.md)。使用锁定依赖从源码构建，在空目录里生成适合我这台 Linux 电脑的 DEB，检查版本、架构和摘要，告诉我文件位置和验证结果。如果我要 Live 包，请按项目约定构建五个架构，合成一个通用包并核对 15 个程序。只做本地打包，跳过发布签名和上传。
+> 请从 `backkomtom/jiyi-recovery` 检出 `v0.1.5`，先读 [AGENTS.md](AGENTS.md)、[构建与发布](docs/BUILDING.md)和[验收指南](TESTING.md)。使用锁定依赖从源码构建，在空目录里生成适合我这台 Linux 电脑的 DEB，检查版本、架构和摘要，告诉我文件位置和验证结果。如果我要 Live 包，请按项目约定构建五个架构，合成一个通用包并核对 15 个程序。只做本地打包，跳过发布签名和上传。
 
 ### 更新与签名异常
 
 安装版可在“关于”中检查更新。默认只查稳定版。**“手动检查时包含 Beta 测试版（仅本次运行）”默认关闭，退出后恢复默认。**勾选后点击“检查更新”，程序会从最近十个发布记录中选择适用于本机的最新稳定版或 Beta。切换选项后请重新检查。启动时自动检查仅查询稳定版，下载和安装分别确认。取消勾选不会降级已安装的 Beta。**测试版可能不稳定，建议先用镜像副本试用。**
 
-签名验证失败时，程序会停止更新。可能是发布密钥按计划轮换、原密钥遗失或疑似泄露后更换，也可能是不同版本的清单与签名混用、文件损坏或遭到篡改。请到 [GitHub 发布页](https://github.com/backkomtom/jiyi-recovery/releases)查看公告，重新下载同一版本的文件并[验签](#校验与安装)。如有换钥，先通过已信任的渠道核对新公钥指纹。无法确认时请暂停安装。
+**看到公钥不符、签名失败或摘要不符的提示，请暂停安装。** 自 v0.1.5 起，检查更新时会比对 GitHub 发布记录中可用的公钥文件 SHA-256 与本机公钥指纹。若记录缺少可用摘要，下载后仍需通过本机公钥验签。密钥轮换、遗失或疑似泄露后换钥，都可能触发提示。文件混用、损坏或篡改也可能造成验证失败。
+
+1. 到[官方仓库发布页](https://github.com/backkomtom/jiyi-recovery/releases)查看换钥公告和受影响版本。下载同一新版的本机架构 DEB、`SHA256SUMS`、`SHA256SUMS.sig` 和 `release-public.pem` 到空目录。
+2. 如有换钥，用 `sha256sum release-public.pem` 计算新公钥文件指纹，**通过独立可信渠道核实完整指纹**。无法确认时停止安装。请勿直接替换系统公钥或跳过验证。
+3. 按[校验与安装](#校验与安装)操作。确认换钥后，将验签命令的 `key` 设为 `./release-public.pem`。公钥未变时继续使用本机公钥。核对清单签名和 DEB 摘要，任一失败都应停止。
+4. **验证通过后，保存会话并退出辑佚，直接用上面的 apt 命令覆盖安装，无需先卸载。** 重新打开后检查版本。Live 用户将核验通过的新包解压到新目录运行。
+
 
 ## Live 便携模式（内存运行）
 
@@ -344,14 +351,26 @@ jiyi-recover --agree verify /实际恢复目录/manifest.json
 ## 数据安全与隐私
 
 * **🔒 本地离线处理** — 默认不联网、不设账号、不接入遥测或广告，不上传磁盘内容、扫描结果、恢复文件或运行日志。
-* **🌐 可选网络连接** — 只有主动点击“检查更新”（或保存自动检查设置后启动时）、打开项目链接或 GitHub Issues 时才会联网；更新前验证签名、摘要、包名、版本、发布通道和架构。Live 模式暂停联网更新和外部链接。
+* **🌐 可选网络连接** — 更新检查、下载、打开链接会访问 GitHub，网络挂载和包管理器也可能按系统配置联网；更新前验证签名、摘要、包名、版本、发布通道和架构。Live 模式暂停联网更新和外部链接。
 * **🛡️ 只读访问来源** — 通过受限只读句柄访问设备和镜像，安装版通过 PolicyKit 只读助手授权；扫描过程不会向来源写入。
 * **🧠 内存工作区** — Linux 桌面模式将 XDG 配置、缓存、数据和状态目录以及临时文件重定向到 tmpfs/ramfs，关闭 Mesa/NVIDIA 着色器磁盘缓存；正常退出时清理内存工作区和内存日志。
 * **💾 本地保存** — 安装版主动保存的同意记录和更新设置位于 `$XDG_CONFIG_HOME/jiyi-recovery`（默认 `~/.config/jiyi-recovery`）；会话、镜像、恢复文件和报告写入您选择的位置。
 * **🧾 HTML 报告安全** — 报告导出时进行转义并设置内容安全策略（CSP），只读打开。
-* **🔐 私密报告** — 发现安全或隐私问题请按 [SECURITY.md](SECURITY.md) 使用 GitHub Security 私密报告，不要公开提交敏感细节。
+* **🔐 私密报告** — 隐私请求、安全报告、商业授权及侵权通知请发至 [ibackkomtom@outlook.com](mailto:ibackkomtom@outlook.com)。漏洞也可通过 [GitHub 私密报告](https://github.com/backkomtom/jiyi-recovery/security/advisories/new)提交。GitHub 和 Microsoft Outlook 可能在境外处理信息，请先脱敏。
 
-用户协议见 [assets/legal/agreement.txt](assets/legal/agreement.txt)，隐私政策见 [assets/legal/privacy.txt](assets/legal/privacy.txt)。
+## 版本维护与协议历史
+
+**2026 年 12 月 27 日停维公告**　因《用户协议》和《隐私政策》重大修订，自 `v0.1.5` 发布起，维护范围调整为当前稳定版。此前所有版本（最后一个旧稳定版为 `v0.1.4`，另含 `v0.1.5-Beta-1` 及更早测试版）的 GitHub Release 及附件下架，停止技术支持、兼容性适配和安全修复。请尽快升级至 [v0.1.5](https://github.com/backkomtom/jiyi-recovery/releases/tag/v0.1.5)。安装版在“关于”中检查更新，Live 用户重新下载通用包。
+
+**下架不撤销既有许可。** 旧版继续适用原许可、原协议和原隐私政策，新条款不追溯适用。保留源码标签、提交历史、历版条款和安全公告。第 1、2 版的本机同意记录无法用于第 3 版。正式发行包面向 Linux，macOS 仅供开发测试。
+
+| 条款版次 | 生效日期 | 对应版本与主要变化 |
+| --- | --- | --- |
+| 第 3 版 | 2026-12-27 | v0.1.5 · [用户协议](assets/legal/agreement.txt)与[隐私政策](assets/legal/privacy.txt)明确贡献授权、停维安排、本地处理、跨境服务和个人信息权利 |
+| [第 2 版](https://github.com/backkomtom/jiyi-recovery/tree/v0.1.5-Beta-1/assets/legal) | 2026-12-27 | v0.1.2 至 v0.1.5-Beta-1 · Beta 选择、更新验证与责任限制 |
+| [第 1 版](https://github.com/backkomtom/jiyi-recovery/tree/v0.1.1/assets/legal) | 2026-12-25 | 早期版本 · 基本使用条件与本地数据处理，具体以各版本随附文本为准 |
+
+后续停止维护时，会提前在项目主页或发布页列明公告日期、生效时间、受影响范围、最后支持版本、替代方案、已知重大风险和联系渠道。归档后仍按适用法律和隐私政策处理留存信息与权利请求。
 
 ## 常见问题
 
@@ -380,14 +399,14 @@ A：安装版通过 PolicyKit 只读助手访问受限设备和镜像，并可�
 A：卸载软件包可执行 `sudo apt remove jiyi-recovery`；个人配置可在“设置 → 清除本地设置”中删除。软件不会删除您主动保存的会话、镜像、报告、恢复文件或导出日志，这些需要您自行管理。
 
 **Q：可以商用或闭源分发吗？**
-A：不可以直接商用。原创部分采用 PolyForm Noncommercial License 1.0.0，允许许可规定的非商业用途；商业使用需通过 [GitHub Issues](https://github.com/backkomtom/jiyi-recovery/issues) 联系维护者取得另行书面授权。第三方组件和字体遵循各自许可，详见[软件许可与第三方声明](assets/legal/third-party.txt)。
+A：不可以直接商用。原创部分采用 PolyForm Noncommercial License 1.0.0，允许许可规定的非商业用途；超出许可范围的商业使用须另获书面授权。维护者仅可授权其享有相应权利的原创部分，洽询请发至 [ibackkomtom@outlook.com](mailto:ibackkomtom@outlook.com)。第三方组件和字体遵循各自许可，详见[软件许可与第三方声明](assets/legal/third-party.txt)。
 
 ## 反馈与建议
 
 如果这个工具帮到了你，或者发现了 Bug，欢迎反馈：
 
 - **提交 Issue**：[GitHub Issues](https://github.com/backkomtom/jiyi-recovery/issues) — 请选择对应模板（问题反馈 / 功能建议 / 使用问题），先搜索类似问题，并写明软件版本、系统、架构、复现步骤及预期/实际结果；
-- **安全与隐私问题**：请按 [SECURITY.md](SECURITY.md) 使用 GitHub Security 私密报告入口，不要公开披露敏感细节；
+- **安全与隐私问题**：请按 [SECURITY.md](SECURITY.md) 通过专用邮箱或漏洞私密报告入口联系。
 - **参与贡献**：提交代码或文档前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)，了解贡献授权方式与提交前检查；
 - **请勿在公开 Issue 中提交真实磁盘镜像、用户名、文件名、卷标、设备标识、路径、密钥、恢复口令或他人个人信息。**
 
@@ -422,7 +441,7 @@ GitHub Actions 会在推送 `main`、推送 `v*` 标签、提交 Pull Request �
 
 ## 许可
 
-本项目为非收费软件，目前不收取任何费用，也暂不接受任何形式的赞助、捐赠或打赏。原创代码、设计和文档按 **PolyForm Noncommercial License 1.0.0** 授权（源码可见，非 OSI 开源许可）；采用该授权是为了防止他人未经授权复制、修改后售卖或用于其他商业用途，许可允许非商业用途使用、修改和分发。**超出许可范围的商业使用需要另行取得书面授权**（请通过 [GitHub Issues](https://github.com/backkomtom/jiyi-recovery/issues) 联系维护者）。分发副本时请附上许可原文或官方链接，并保留下列声明。
+本项目为非收费软件，目前不收取任何费用，也暂不接受任何形式的赞助、捐赠或打赏。原创代码、设计和文档按 **PolyForm Noncommercial License 1.0.0** 授权（源码可见，非 OSI 开源许可）；采用该授权是为了防止他人未经授权复制、修改后售卖或用于其他商业用途，许可允许非商业用途使用、修改和分发。**超出许可范围的商业使用需要另行取得书面授权**（请通过 [ibackkomtom@outlook.com](mailto:ibackkomtom@outlook.com) 联系维护者）。分发副本时请附上许可原文或官方链接，并保留下列声明。
 
 Required Notice: Copyright 2026 backkomtom (https://github.com/backkomtom)
 

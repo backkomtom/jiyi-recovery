@@ -410,7 +410,17 @@ impl App {
                         self.update_msg = Some(Ok("未发现适用于本机的更高版本。".into()));
                     }
                     Err(e) => {
-                        self.log_error("检查更新", "未完成", &e.to_string());
+                        if e.is::<update::VerificationError>() {
+                            self.log(LogLevel::Warn, "检查更新", &e.to_string());
+                            if auto {
+                                self.toast(
+                                    Tone::Warning,
+                                    "新版公钥核对失败，请在设置中查看覆盖安装说明",
+                                );
+                            }
+                        } else {
+                            self.log_error("检查更新", "未完成", &e.to_string());
+                        }
                         self.update_msg = Some(Err(e));
                     }
                 }

@@ -16,9 +16,12 @@ impl FormatGroup {
     }
 }
 
-fn groups() -> &'static [FormatGroup] {
-    static GROUPS: OnceLock<Vec<FormatGroup>> = OnceLock::new();
-    GROUPS.get_or_init(|| {
+fn groups(mode: &str) -> &'static [FormatGroup] {
+    static ALL: OnceLock<Vec<FormatGroup>> = OnceLock::new();
+    static FREE: OnceLock<Vec<FormatGroup>> = OnceLock::new();
+    let combined = mode == "deep";
+    let groups = if combined { &ALL } else { &FREE };
+    groups.get_or_init(|| {
         let catalog = formats::catalog();
         formats::GROUPS
             .iter()
@@ -27,7 +30,7 @@ fn groups() -> &'static [FormatGroup] {
                 name,
                 extensions: items
                     .split_whitespace()
-                    .filter(|ext| catalog.contains(ext))
+                    .filter(|ext| catalog.contains(ext) || combined && formats::directory_only(ext))
                     .collect(),
             })
             .collect()
@@ -175,14 +178,14 @@ fn category_list(ui: &mut Ui, cx: &Cx, draft: &mut ScopeDraft) {
         font_semi(13.5),
         pal.text,
     );
-    let row_height = (ui.available_height() / groups().len() as f32)
+    let row_height = (ui.available_height() / groups(&draft.mode).len() as f32)
         .clamp(20.0, 32.0)
         .floor();
     egui::ScrollArea::vertical()
         .id_salt("scope-categories")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            for (index, group) in groups().iter().enumerate() {
+            for (index, group) in groups(&draft.mode).iter().enumerate() {
                 let id = index + 1;
                 let count = group.count(draft);
                 let label = if count > 0 {
@@ -251,7 +254,12 @@ pub(super) fn format_tile(
             egui::StrokeKind::Inside,
         );
     }
-    let name = if ext.is_empty() {
+    let name = if count.is_none() && formats::directory_only(ext) {
+        response
+            .clone()
+            .on_hover_text("仅通过目录快扫按原扩展名查找，需要可读的文件系统记录");
+        format!(".{ext} *")
+    } else if ext.is_empty() {
         "无扩展名".to_owned()
     } else {
         format!(".{ext}")
@@ -301,14 +309,19 @@ fn format_grid(ui: &mut Ui, cx: &Cx, draft: &mut ScopeDraft, group: &FormatGroup
         .extensions
         .iter()
         .copied()
-        .filter(|e| e.contains(&query))
+        .filter(|e| e.contains(&query) || *e == formats::scan_type(&query))
         .collect();
     if visible.is_empty() {
         let rect = ui.available_rect_before_wrap();
+        let message = if formats::directory_only(&query) {
+            "请用快扫，再按原扩展名筛选"
+        } else {
+            "当前类别没有匹配的格式"
+        };
         ui.painter().text(
             rect.center(),
             Align2::CENTER_CENTER,
-            "当前类别没有匹配的格式",
+            message,
             font(13.0),
             cx.pal.text_muted,
         );
@@ -350,7 +363,7 @@ fn format_grid(ui: &mut Ui, cx: &Cx, draft: &mut ScopeDraft, group: &FormatGroup
 
 fn format_picker(ui: &mut Ui, cx: &Cx, draft: &mut ScopeDraft) {
     let pal = cx.pal;
-    let group = &groups()[draft.group - 1];
+    let group = &groups(&draft.mode)[draft.group - 1];
     let selected = group.count(draft);
     let rect = ui.available_rect_before_wrap();
     let strip = |y, height| {
@@ -425,7 +438,15 @@ fn format_picker(ui: &mut Ui, cx: &Cx, draft: &mut ScopeDraft) {
     });
     let count = draft.selected.len();
     let (label, tint) = if count == 0 {
-        ("默认扫描全部支持的格式".to_owned(), pal.text_muted)
+        (
+            if draft.mode == "deep" {
+                "先快扫目录，再扫描文件特征。* 表示依赖目录记录。"
+            } else {
+                "默认扫描全部支持的格式"
+            }
+            .to_owned(),
+            pal.text_muted,
+        )
     } else {
         let kinds = draft
             .selected
@@ -433,7 +454,16 @@ fn format_picker(ui: &mut Ui, cx: &Cx, draft: &mut ScopeDraft) {
             .map(|e| format!(".{e}"))
             .collect::<Vec<_>>()
             .join("   ");
-        (format!("已选 {count} 种    {kinds}"), pal.primary)
+        let hint = if draft
+            .selected
+            .iter()
+            .any(|ext| formats::directory_only(ext))
+        {
+            " · * 依赖目录记录"
+        } else {
+            ""
+        };
+        (format!("已选 {count} 种{hint}    {kinds}"), pal.primary)
     };
     ui.painter().rect_filled(summary, 8, pal.bg_soft);
     cx.assets.paint(
@@ -511,7 +541,7 @@ pub(super) fn format_columns(ui: &mut Ui, cx: &Cx, rect: Rect) -> (Rect, Rect) {
 
 fn format_panel(ui: &mut Ui, cx: &Cx, draft: &mut ScopeDraft, rect: Rect) {
     let (sidebar, picker) = format_columns(ui, cx, rect);
-    draft.group = draft.group.clamp(1, groups().len());
+    draft.group = draft.group.clamp(1, groups(&draft.mode).len());
     overlay_ui(ui, sidebar, Layout::top_down(Align::Min), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         category_list(ui, cx, draft);

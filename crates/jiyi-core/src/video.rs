@@ -5,7 +5,10 @@ use fragments::{Join, BLOCK};
 
 pub const WINDOW: usize = 128 * MIB;
 mod avi;
+mod matroska;
+pub(crate) use matroska::valid as matroska_valid;
 mod fragmented;
+pub(crate) mod transport;
 
 const MAX_GAP: usize = 32 * MIB;
 const MAX_RUNS: usize = 64;
@@ -490,6 +493,9 @@ fn extension(brand: &[u8]) -> Option<&'static str> {
 }
 
 pub fn supported_header(block: &[u8]) -> bool {
+    if transport::header(block) || block.starts_with(b"\x1a\x45\xdf\xa3") {
+        return true;
+    }
     if block.starts_with(b"RIFF") {
         return block.get(8..12) == Some(b"AVI ");
     }
@@ -623,6 +629,12 @@ pub fn check(bytes: &[u8]) -> Option<bool> {
 }
 
 pub fn recover(data: &[u8], budget: &mut usize) -> Option<Join> {
+    if transport::header(data) {
+        return transport::recover(data, budget);
+    }
+    if data.starts_with(b"\x1a\x45\xdf\xa3") {
+        return matroska::recover(data, budget);
+    }
     if data.starts_with(b"RIFF") {
         return avi::recover(data, budget);
     }

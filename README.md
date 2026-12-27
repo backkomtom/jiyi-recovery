@@ -3,7 +3,7 @@
 <p align="center">
   <strong><a href="https://github.com/backkomtom/jiyi-recovery/releases/latest">下载最新稳定版</a></strong> ·
   <a href="#下载安装">选择 DEB 安装包</a> ·
-  <a href="https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/jiyi-live_0.1.5_amd64-arm64-loong64-mips64el-mips64.tar.gz">下载五架构通用 Live 包</a> ·
+  <a href="https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.6/jiyi-live_0.1.6_amd64-arm64-loong64-mips64el-mips64.tar.gz">下载五架构通用 Live 包</a> ·
   <a href="#通过-github-api-下载">下载慢？试试 GitHub API</a>
 </p>
 
@@ -32,11 +32,9 @@
   <img src="https://img.shields.io/badge/实现-Rust-yellow" alt="实现语言">
 </p>
 
-> **[v0.1.5 已发布，请及时升级](https://github.com/backkomtom/jiyi-recovery/releases/latest)。辑佚项目正常维护中。**
+> **[v0.1.6 已发布，下载稳定版](https://github.com/backkomtom/jiyi-recovery/releases/latest)**
 >
-> 本次大幅修订了《用户协议》和《隐私政策》，进一步说明个人信息的处理方式，明确提交 PR 的贡献者享有哪些权利。升级后首次使用需重新阅读并确认。[查看条款修订说明](#版本维护与协议历史)
->
-> 本版还修复了部分麒麟系统上保存恢复文件后，点击“打开目录”却启动磁盘占用分析器的问题。
+> 全区域深扫先查目录，再按特征找文件。本次扩展了视频重组、邮件、数据库、图纸和相机 RAW 识别，改进了文档检索。[查看更新记录](CHANGELOG.md)
 >
 > **如正在恢复数据，请先停止向来源磁盘写入。** 请在其他磁盘或 Live 环境使用新版。
 
@@ -82,7 +80,7 @@
 1. **💾 多种来源**：整盘、分区、原始镜像，以及 VHD、VHDX、VDI、VMDK 虚拟磁盘。
 2. **🗂️ 广泛文件系统**：ext2/3/4、NTFS、FAT12/16/32、exFAT、HFS+/HFSX、未加密 APFS、XFS v4/v5、F2FS、单设备 SINGLE/DUP 的 Btrfs（支持部分压缩区段）。
 3. **⚡ 多种扫描方式**：目录快扫、ext4 空闲块深扫、全区域深扫，以及按类别、偏移范围、起始对齐定向扫描；支持“查找分区”和补找原名。
-4. **⏸️ 实时结果与续作**：扫描中可查看实时结果、暂停、继续或提前停止；支持 `.jiyi` 会话断点、分批扫描和补扫。`jiyi-recover formats` 可列出当前深扫格式。
+4. **⏸️ 实时结果与续作**：扫描中可查看实时结果、暂停、继续或提前停止；支持 `.jiyi` 会话断点、分批扫描和补扫。`jiyi-recover formats` 可列出可按特征查找的格式。
 5. **🔍 结果筛选与预览**：可按名称、大小、恢复等级、原目录、扩展名和结构检查结果筛选；支持文本、文档、图片、音视频预览，以及缩略图、十六进制和结构信息查看。
 6. **🧩 碎片重组与 WPS 备份**：支持部分文档和视频的碎片重组；可读取 WPS 本地历史备份、比较文档版本并另存。
 7. **🛡️ 只读访问与容错镜像**：桌面端通过受限只读句柄访问来源，安装版通过 PolicyKit 调用只读设备助手；可制作容错镜像并保存 `rescue.map.json` 以便续作。
@@ -132,11 +130,11 @@ getconf GNU_LIBC_VERSION
 
 | 处理器架构 | 适用硬件 | 安装包（[全部发布文件](https://github.com/backkomtom/jiyi-recovery/releases)） |
 | --- | --- | --- |
-| `x86_64` / `amd64` | 常见 64 位 x86 处理器 | [**jiyi-recovery_0.1.5-1_amd64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/jiyi-recovery_0.1.5-1_amd64.deb) |
-| `aarch64` / `arm64` | 64 位 ARM 处理器 | [**jiyi-recovery_0.1.5-1_arm64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/jiyi-recovery_0.1.5-1_arm64.deb) |
-| `loongarch64` / `loong64` | LoongArch64 处理器（LP64D ABI v1，glibc ≥ 2.36） | [**jiyi-recovery_0.1.5-1_loong64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/jiyi-recovery_0.1.5-1_loong64.deb) |
-| `mips64el` | MIPS64r2 小端（N64） | [**jiyi-recovery_0.1.5-1_mips64el.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/jiyi-recovery_0.1.5-1_mips64el.deb) |
-| `mips64` | MIPS64r2 大端（N64） | [**jiyi-recovery_0.1.5-1_mips64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/jiyi-recovery_0.1.5-1_mips64.deb) |
+| `x86_64` / `amd64` | 常见 64 位 x86 处理器 | [**jiyi-recovery_0.1.6-1_amd64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.6/jiyi-recovery_0.1.6-1_amd64.deb) |
+| `aarch64` / `arm64` | 64 位 ARM 处理器 | [**jiyi-recovery_0.1.6-1_arm64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.6/jiyi-recovery_0.1.6-1_arm64.deb) |
+| `loongarch64` / `loong64` | LoongArch64 处理器（LP64D ABI v1，glibc ≥ 2.36） | [**jiyi-recovery_0.1.6-1_loong64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.6/jiyi-recovery_0.1.6-1_loong64.deb) |
+| `mips64el` | MIPS64r2 小端（N64） | [**jiyi-recovery_0.1.6-1_mips64el.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.6/jiyi-recovery_0.1.6-1_mips64el.deb) |
+| `mips64` | MIPS64r2 大端（N64） | [**jiyi-recovery_0.1.6-1_mips64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.6/jiyi-recovery_0.1.6-1_mips64.deb) |
 
 > LoongArch64 旧 ABI、MIPS N32 和 MIPS Release 6 需要各自匹配的构建环境；使用 `loongarch64` 作为包架构名的系统还需核对加载器和 ABI。
 
@@ -150,9 +148,9 @@ getconf GNU_LIBC_VERSION
 (
   set -eu
   api=https://api.github.com/repos/backkomtom/jiyi-recovery/releases
-  file="jiyi-recovery_0.1.5-1_$(dpkg --print-architecture).deb"
-  # file="jiyi-live_0.1.5_amd64-arm64-loong64-mips64el-mips64.tar.gz"
-  release=$(curl -q -fsSL --proto '=https' --retry 3 "$api/tags/v0.1.5")
+  file="jiyi-recovery_0.1.6-1_$(dpkg --print-architecture).deb"
+  # file="jiyi-live_0.1.6_amd64-arm64-loong64-mips64el-mips64.tar.gz"
+  release=$(curl -q -fsSL --proto '=https' --retry 3 "$api/tags/v0.1.6")
   for name in SHA256SUMS SHA256SUMS.sig release-public.pem "$file"; do
     id=$(printf '%s' "$release" | jq -er --arg n "$name" '.assets[] | select(.name == $n) | .id')
     curl -q -fL --proto '=https' --retry 3 -C - -H 'Accept: application/octet-stream' \
@@ -166,12 +164,12 @@ getconf GNU_LIBC_VERSION
 
 ### 校验与安装
 
-使用浏览器下载时，请同时下载同一版本的 [SHA256SUMS](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/SHA256SUMS) 和 [SHA256SUMS.sig](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/SHA256SUMS.sig)，放到软件包所在目录。用已信任的公钥验证清单，再核对目标文件的摘要。已安装用户可使用下方的本机公钥路径。首次安装可下载[发布公钥](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/release-public.pem)（API 命令已一并下载）。用 `sha256sum release-public.pem` 计算指纹，通过可信渠道核实后，将 `key` 改为 `./release-public.pem`。
+使用浏览器下载时，请同时下载同一版本的 [SHA256SUMS](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.6/SHA256SUMS) 和 [SHA256SUMS.sig](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.6/SHA256SUMS.sig)，放到软件包所在目录。用已信任的公钥验证清单，再核对目标文件的摘要。已安装用户可使用下方的本机公钥路径。首次安装可下载[发布公钥](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.6/release-public.pem)（API 命令已一并下载）。用 `sha256sum release-public.pem` 计算指纹，通过可信渠道核实后，将 `key` 改为 `./release-public.pem`。
 
 ```bash
 key=/usr/lib/jiyi-recovery/release-public.pem
-file="jiyi-recovery_0.1.5-1_$(dpkg --print-architecture).deb"
-# file="jiyi-live_0.1.5_amd64-arm64-loong64-mips64el-mips64.tar.gz"
+file="jiyi-recovery_0.1.6-1_$(dpkg --print-architecture).deb"
+# file="jiyi-live_0.1.6_amd64-arm64-loong64-mips64el-mips64.tar.gz"
 openssl dgst -sha256 -verify "$key" -signature SHA256SUMS.sig SHA256SUMS &&
   awk -v name="$file" '$2 == name' SHA256SUMS | sha256sum --check -
 ```
@@ -179,7 +177,7 @@ openssl dgst -sha256 -verify "$key" -signature SHA256SUMS.sig SHA256SUMS &&
 确认显示 `Verified OK` 且所选文件的摘要校验通过后，再执行以下 DEB 安装命令。便携版请跳到 [Live 便携版](#live-便携版免安装)。
 
 ```bash
-sudo apt install "./jiyi-recovery_0.1.5-1_$(dpkg --print-architecture).deb"
+sudo apt install "./jiyi-recovery_0.1.6-1_$(dpkg --print-architecture).deb"
 jiyi-recovery
 ```
 
@@ -192,7 +190,7 @@ jiyi-recover accept-license        # 阅读用户协议与隐私政策
 ```
 
 > **安装提示**：
-> * 本版 DEB 版本为 `0.1.5-1`。使用旧版（含 v0.1.4 和 v0.1.5-Beta-1）的安装版用户可以在“关于”中检查更新，也可以用上面的命令直接升级。
+> * 本版 DEB 版本为 `0.1.6-1`。使用旧版（含 v0.1.5）的安装版用户可以在“关于”中检查更新，也可以用上面的命令直接升级。
 > * 如果图形安装器提示“安装包损坏”，请先核对 `ls -l` 文件大小和 `sha256sum`；确认文件完整后，使用终端 `sudo apt install ./文件名.deb` 安装。部分系统提示 `_apt` 无法访问桌面文件属于常见警告，不影响安装；
 > * 若系统安全中心拦截未签名应用，请在测试机中按系统提示开启开发者模式或允许可信来源后再安装；
 > * 使用普通桌面账户启动，访问受限设备时由系统弹窗单独授权；
@@ -210,14 +208,14 @@ sudo dpkg --no-act --refuse-hold --refuse-downgrade --install "./$file" &&
   dpkg-query -W -f='${Status} ${Version}\n' jiyi-recovery
 ```
 
-安装成功时应显示 `install ok installed 0.1.5-1`。重新打开辑佚即可使用新版更新器。
+安装成功时应显示 `install ok installed 0.1.6-1`。重新打开辑佚即可使用新版更新器。
 
 ### Live 便携版（免安装）
 
-下载 [**五架构通用 Live 包**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.5/jiyi-live_0.1.5_amd64-arm64-loong64-mips64el-mips64.tar.gz)，同一份压缩包可在 x86_64、ARM64、LoongArch64 和 MIPS64 大小端系统上使用。解压即可运行，完整说明（内存工作区、启动方式、与安装版的差异和使用限制）见 [Live 便携模式](#live-便携模式内存运行)。
+下载 [**五架构通用 Live 包**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.6/jiyi-live_0.1.6_amd64-arm64-loong64-mips64el-mips64.tar.gz)，同一份压缩包可在 x86_64、ARM64、LoongArch64 和 MIPS64 大小端系统上使用。解压即可运行，完整说明（内存工作区、启动方式、与安装版的差异和使用限制）见 [Live 便携模式](#live-便携模式内存运行)。
 
 ```bash
-tar -xzf jiyi-live_0.1.5_amd64-arm64-loong64-mips64el-mips64.tar.gz
+tar -xzf jiyi-live_0.1.6_amd64-arm64-loong64-mips64el-mips64.tar.gz
 ./jiyi-live/start.sh
 ```
 
@@ -227,7 +225,7 @@ GitHub Releases 里的预编译包由我（项目维护者 [backkomtom](https://
 
 如果你对预编译包的来源有顾虑，可以检出对应的版本标签，按[构建与发布指南](docs/BUILDING.md)自行编译打包。也可以把下面这段话交给自己的 AI 助手。
 
-> 请从 `backkomtom/jiyi-recovery` 检出 `v0.1.5`，先读 [AGENTS.md](AGENTS.md)、[构建与发布](docs/BUILDING.md)和[验收指南](TESTING.md)。使用锁定依赖从源码构建，在空目录里生成适合我这台 Linux 电脑的 DEB，检查版本、架构和摘要，告诉我文件位置和验证结果。如果我要 Live 包，请按项目约定构建五个架构，合成一个通用包并核对 15 个程序。只做本地打包，跳过发布签名和上传。
+> 请从 `backkomtom/jiyi-recovery` 检出 `v0.1.6`，先读 [AGENTS.md](AGENTS.md)、[构建与发布](docs/BUILDING.md)和[验收指南](TESTING.md)。使用锁定依赖从源码构建，在空目录里生成适合我这台 Linux 电脑的 DEB，检查版本、架构和摘要，告诉我文件位置和验证结果。如果我要 Live 包，请按项目约定构建五个架构，合成一个通用包并核对 15 个程序。只做本地打包，跳过发布签名和上传。
 
 ### 更新与签名异常
 
@@ -286,7 +284,7 @@ GitHub Releases 里的预编译包由我（项目维护者 [backkomtom](https://
 
 ### 第二步：选择扫描方式
 
-需要原名和目录时先用快速扫描；目录损坏时选择深度扫描，在“深扫选项”按类别勾选扩展名，设置偏移范围和起始对齐。留空时会扫描整个可用范围内的全部支持格式。分区丢失时可先选“查找分区”。
+只想先找原名和目录时可用快速扫描。选择“深度扫描 · 全部区域”后，程序会先查可读目录，再逐段查找文件特征。在“深扫选项”中可以按类别勾选扩展名，设置偏移范围和起始对齐。留空时会扫描整个可用范围内的全部支持格式。分区丢失时可先选“查找分区”。
 
 全量深扫中途停止时，保留勾选“停止后核对原名与目录”。已有候选且来源支持目录核对时，程序会按手动补找的方式查找目录记录，并显示新增候选及路径完整度。可用“直接查看结果”提前结束核对，之后在“原目录”中点击“补找原名”。定向、空闲块和分批续扫只核对已有候选。
 
@@ -304,11 +302,11 @@ WPS 历史备份支持按原文件名、32 位十六进制文档标识和扩展�
 - WPS 历史备份、命令行默认列表和报告清单 `manifest.json` 都保留完整结果；
 - 点击“筛选”可像设置深扫一样跨类别选择扩展名，再限定原目录、文件大小、恢复等级和结构检查结果；底部会预览匹配数量，点击“应用”更新列表。
 
-**主分支新增功能（尚未发布）**
+**v0.1.6 检索与视频恢复**
 
 - 查找文档时可输入 `预算 2026 xlsx`，匹配 `财务/２０２６年预算.XLSX`。关键词可以换序，需同时出现在同一条名称或路径中。搜索也会匹配曾用名。
 - 深扫会核对 PDF 的修订记录。若只能还原早期版本，请核对最后几页和最近的修改。Office 文件的内容类型与主部件冲突时，可在 ZIP 类别中查找。
-- 视频打不开时，可运行“查找碎片与视频”，再在结果页筛选“碎片重组”。可尝试重组有索引的 H.264、H.265 视频（含部分分片 MP4 和多数据块 MP4），以及带 `idx1` 索引的传统 AVI。重组结果列为 C 级，请播放检查画面、声音和时长。
+- 视频打不开时，可运行“查找碎片与视频”，再在结果页筛选“碎片重组”。可尝试重组有索引的 H.264、H.265 视频（含部分分片 MP4 和多数据块 MP4）、带 `idx1` 索引的传统 AVI、部分 188 字节单节目 TS，以及有尾索引且仅有一处错位的 MKV/WebM。TS 只能确定连续片段。重组结果列为 C 级，请播放检查画面、声音和时长。
 
 ### 第四步：恢复并校验
 
@@ -320,7 +318,7 @@ WPS 历史备份支持按原文件名、32 位十六进制文档标识和扩展�
 | --- | --- |
 | 来源与镜像 | 整盘、分区、原始镜像、VHD、VHDX、VDI、VMDK。普通镜像支持全量回读校验；容错镜像记录未读区间、重试与续作信息。 |
 | 文件系统 | ext2/3/4、NTFS、FAT12/16/32、exFAT、HFS+/HFSX、未加密 APFS、XFS v4/v5、F2FS、单设备 SINGLE/DUP 的 Btrfs，支持部分压缩区段。 |
-| 扫描与续作 | 八类恢复场景，目录快扫、ext4 空闲块深扫与全区域深扫。支持断点、分批、补扫、补找原名，以及部分文档和视频的碎片重组。`jiyi-recover formats` 列出当前深扫格式。 |
+| 扫描与续作 | 八类恢复场景，目录快扫、ext4 空闲块深扫与全区域深扫。支持断点、分批、补扫、补找原名，以及部分文档和视频的碎片重组。`jiyi-recover formats` 列出可按特征查找的格式。 |
 | 组合来源 | 只读 RAID 0/1/5/6/10、线性卷、Linux MD 0.90/1.x 和 LVM2 linear/striped。可使用本人持有的有效凭据打开受支持的 LUKS1/2、BitLocker v2 卷。LUKS 按本机速度预估 PBKDF2 耗时。一次解锁中，密钥槽和卷密钥校验共用 6 秒 PBKDF2 计算预算，单次派生上限为 2000 万次。计算开始后若系统负载变化，实际耗时可能超过预估。 |
 | 文件与版本 | 文件类型树、原目录树、历史名称、正文、缩略图、十六进制与结构检查。可单独读取 WPS 本地历史备份，比较文档版本并另存。 |
 | 报告与校验 | 恢复时生成 `report.html`、`manifest.json` 和副本，可另存可读取的 Office 内部流。单独导出报告时还生成 `directory.html`。用 SHA-256 和 SM3 核对副本。 |
@@ -338,7 +336,13 @@ WPS 历史备份支持按原文件名、32 位十六进制文档标识和扩展�
 
 ### 文件类型、原名和重叠候选
 
-- 深扫可按 203 个扩展名筛选。新增类型包括 SXW、SXC、SXI、IDML、Sketch、GraphML、QGZ、MusicXML、MXL、MSCZ、NPY、NPZ、TTF、OTF、WOFF、WOFF2、DDS 和 JPEG 2000。运行 `jiyi-recover formats` 可查看完整清单。快扫依赖目录和数据区记录，可以找回清单之外的文件。格式识别依据容器、文件头或结构边界，各格式的预览和结构检查能力不同。
+- `jiyi-recover formats` 列出 **239 个可按特征查找的扩展名**。`--types` 也接受 `jpeg`、`tif`、`midi`、`aif`、`htm`、`stp`、`sqlite3`、`db3`、`db`、`dot`、`xlt`、`pps`、`wpt`、`ett`、`dpt` 等别名。共享结构的格式按同类查找，例如 `db` 查 SQLite。程序优先保留目录原名，缺少原名时使用识别出的扩展名。
+- **全区域深扫还可选 24 个标 `*` 的扩展名**，依靠文件系统记录确定文件范围。包括 `txt md caj csv tsv skp obj sql json css js tsx py c cpp go rs java yaml yml sh log ini conf`。只选这类文件时，查完目录即结束。混选时，例如 `--mode deep --types txt,pdf`，还会继续查找 PDF 特征。目录损坏或镜像尚未完成时，可能无法找回这类文件。空闲块深扫仅按特征查找。
+- 目录预扫按文件起点对齐和全部数据区间筛选。相同数据区间合并为一条候选。预扫时停止会保留已找到的文件，续扫时重新核对目录。进入特征扫描后可从断点继续，分批续扫跳过预扫。切换范围或类型会保留会话内已有结果。
+- 视频和音频新增 WMV/WMA、FLV、MPEG/MPG、188 字节 TS、192 字节 MTS、RMVB、FLAC、ADTS AAC、AMR 和无 ID3 标签的 MP3。录制流可能只找回一段，请核对时长。
+- `raw` 可查找部分 DNG、CR2、CR3、NEF、ARW、RAF 和具有相机原始图像结构的 TIFF。部分文件可预览内嵌 JPEG 缩略图，请用原应用复核原图。
+- WAL 按盐值和滚动校验和逐帧核对，导出到最后可确认的提交点。日志需与匹配的 SQLite 主库一起分析，程序不会把日志自动写入数据库。
+- 支持部分 MDB、ACCDB、DBF、PST、OST、EML、MSG、MBOX、BZ2、RPM、DWG（R13 至 2000）、文本 DXF、STEP 和 ASCII STL。Access 连续页、邮件边界和旧版图纸等结果可能只包含部分数据。较新的 DWG 仍可通过目录记录查找。各格式的预览和结构检查能力不同。
 - ext 系列、XFS、Btrfs 和 F2FS 的目录名逐段按 UTF-8、GB18030 的顺序解码。无法解码的字节以 `%XX` 显示。会话和清单在 `raw_names` 中按显示路径记录非 UTF-8 路径的十六进制原始字节。`recover` 可加 `--name-encoding auto|utf-8|gb18030|hex` 重新解释这些名称，`hex` 将非 ASCII 字节转义。旧版会话中已经丢失的名称字节需要重新扫描来源才能获取。
 - 同一批次内，任意两个候选只要共用部分物理数据区，等级最高为 C。`overlap_with` 给出一个直接重叠的候选编号，`conflict_group` 把直接或间接相连的候选归组。组内可能包含多个互不重叠的片段。`--all` 会保留所有候选，单独导出时也会标出与未选候选的冲突。请对照报告和原件线索复核。`verify` 的 `verified` 计数表示副本与导出时摘要一致，`conflicts` 是清单中标记的重叠副本数。内容是否已在删除后被覆盖仍需确认。
 
@@ -385,11 +389,11 @@ jiyi-recover --agree verify /实际恢复目录/manifest.json
 
 **仍然有效。** 已取得的许可继续有效，使用旧版软件仍适用该版本随附的用户协议和隐私政策。第 3 版条款不追溯适用于旧版。您可以通过下表或对应的源码标签查阅历版原文。
 
-本次修订范围较广，旧版内置条款对隐私保护和贡献授权等事项的说明不够完整，因此建议您及时升级。GitHub Releases 已移除旧版安装包和便携包，统一提供[当前稳定版](https://github.com/backkomtom/jiyi-recovery/releases/latest)。安装版用户可在“关于”中检查更新，Live 用户请重新下载通用包。升级后，程序会请您重新阅读并确认第 3 版条款。
+v0.1.5 的修订范围较广，此前版本的内置条款对隐私保护和贡献授权等事项的说明不够完整，因此建议您及时升级。GitHub Releases 已移除 v0.1.5 之前的发行包，推荐下载[当前稳定版](https://github.com/backkomtom/jiyi-recovery/releases/latest)。安装版用户可在“关于”中检查更新，Live 用户请重新下载通用包。首次使用第 3 版条款的用户需阅读并确认。
 
 | 条款版次 | 生效日期 | 对应版本与主要变化 |
 | --- | --- | --- |
-| [第 3 版](https://github.com/backkomtom/jiyi-recovery/tree/v0.1.5/assets/legal) | 2026-12-27 | v0.1.5 · 个人信息保护、第三方服务、贡献者权益和开发者责任 |
+| [第 3 版](https://github.com/backkomtom/jiyi-recovery/tree/v0.1.5/assets/legal) | 2026-12-27 | v0.1.5 起 · 个人信息保护、第三方服务、贡献者权益和开发者责任 |
 | [第 2 版](https://github.com/backkomtom/jiyi-recovery/tree/v0.1.5-Beta-1/assets/legal) | 2026-12-27 | v0.1.2 至 v0.1.5-Beta-1 · Beta 选择、更新验证与责任限制 |
 | [第 1 版](https://github.com/backkomtom/jiyi-recovery/tree/v0.1.1/assets/legal) | 2026-12-25 | 早期版本 · 基本使用条件与本地数据处理，具体以各版本随附文本为准 |
 

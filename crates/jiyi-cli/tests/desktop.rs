@@ -814,3 +814,141 @@ fn deep_scan_follows_pdf_revisions_without_absorbing_neighbors() {
     assert_eq!(rows[2]["grade"], "C");
     assert_eq!(rows[3]["grade"], "B");
 }
+
+#[test]
+fn mail_and_database_scopes_return_only_whole_records_or_marked_prefixes() {
+    use std::io::{Cursor, Write};
+    let d = Case::new();
+    let message=b"From: test@example.org\r\nDate: Sat, 12 Dec 2026 11:45:00 +0000\r\nSubject: test\r\n\r\nHello\r\n";
+    let mailbox = [
+        b"From test@example.org Sat Dec 12 11:45:00 2026\n".as_slice(),
+        message,
+    ]
+    .concat()
+    .repeat(2);
+    let mut msg = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+    msg.create_stream("__properties_version1.0")
+        .unwrap()
+        .write_all(&[0; 48])
+        .unwrap();
+    msg.create_stream("__substg1.0_0037001F")
+        .unwrap()
+        .write_all(b"A\0")
+        .unwrap();
+    let mut files = vec![
+        ("eml", message.to_vec()),
+        ("mbox", mailbox),
+        ("msg", msg.into_inner().into_inner()),
+    ];
+    for (name, engine, version) in [("mdb", b"Jet", 1), ("accdb", b"ACE", 2)] {
+        let mut data = vec![0u8; 3 * 4096];
+        data[..20].copy_from_slice(b"\0\x01\0\0Standard Jet DB\0");
+        data[13..16].copy_from_slice(engine);
+        data[20] = version;
+        data[4096..4098].copy_from_slice(&[1, 1]);
+        data[4100] = 2;
+        data[8192..8194].copy_from_slice(&[2, 1]);
+        files.push((name, data));
+    }
+    for (ext, client) in [("pst", b"SM"), ("ost", b"SO")] {
+        let mut data = vec![0; 4096];
+        data[..4].copy_from_slice(b"!BDN");
+        data[8..10].copy_from_slice(client);
+        data[10] = 23;
+        data[14..16].fill(1);
+        data[184..192].copy_from_slice(&4096u64.to_le_bytes());
+        data[224..232].copy_from_slice(&1024u64.to_le_bytes());
+        data[240..248].copy_from_slice(&2048u64.to_le_bytes());
+        files.push((ext, data));
+    }
+    let mut disk = vec![0; 4096];
+    for (_, data) in &files {
+        disk.extend(data);
+        disk.resize(disk.len() + 4096, 0);
+    }
+    disk.extend(b"From: header only\r\n\r\n!BDN\0\x01\0\0Standard Jet DB\0");
+    fs::write(d.file("mail.img"), disk).unwrap();
+    let rows = d.call(
+        &[
+            "scan",
+            "mail.img",
+            "--mode",
+            "deep",
+            "--types",
+            "mdb,accdb,pst,ost,eml,mbox,msg",
+        ],
+        true,
+    );
+    assert_eq!(rows.len(), files.len(), "{rows:?}");
+    for (row, (ext, data)) in rows.iter().zip(files) {
+        assert_eq!(row["ext"], ext);
+        assert_eq!(row["size"], data.len(), "{ext}");
+        if matches!(ext, "eml" | "mbox" | "mdb" | "accdb") {
+            assert_eq!(row["grade"], "C");
+        }
+    }
+}
+
+#[test]
+fn drawing_sections_package_lengths_and_raw_subtypes_reach_deep_scan() {
+    let d = Case::new();
+    let mut drawing = vec![0; 1024];
+    drawing[..6].copy_from_slice(b"AC1015");
+    drawing[21] = 3;
+    for i in 0..3 {
+        let at = 25 + 9 * i;
+        drawing[at] = i as u8;
+        drawing[at + 1..at + 5].copy_from_slice(&(256 + 256 * i as u32).to_le_bytes());
+        drawing[at + 5..at + 9].copy_from_slice(&256u32.to_le_bytes());
+    }
+    drawing[54..70]
+        .copy_from_slice(b"\x95\xa0\x4e\x28\x99\x82\x1a\xe5\x5e\x41\xe0\x5f\x9d\x3a\x4d\0");
+    let mut rpm = vec![0; 96];
+    rpm[..5].copy_from_slice(b"\xed\xab\xee\xdb\x03");
+    rpm[79] = 5;
+    for ty in [4u32, 6] {
+        rpm.extend(b"\x8e\xad\xe8\x01\0\0\0\0");
+        for value in [1, 4, 1000, ty, 0, 1] {
+            rpm.extend(value.to_be_bytes());
+        }
+        if ty == 4 {
+            rpm.extend(40u32.to_be_bytes());
+            rpm.extend([0; 4]);
+        } else {
+            rpm.extend(b"abc\0test");
+        }
+    }
+    let mut disk = [drawing, rpm].concat();
+    for make in [b"NIKON\0", b"SONY\0\0", b"OTHER\0"] {
+        let mut data = b"II*\0\x08\0\0\0\x04\0".to_vec();
+        for (tag, ty, count, value) in [
+            (262u16, 3u16, 1u32, 32803u32),
+            (271, 2, 6, 62),
+            (273, 4, 1, 68),
+            (279, 4, 1, 64),
+        ] {
+            data.extend(tag.to_le_bytes());
+            data.extend(ty.to_le_bytes());
+            data.extend(count.to_le_bytes());
+            data.extend(value.to_le_bytes());
+        }
+        data.extend([0; 4]);
+        data.extend(make);
+        data.resize(132, 0x31);
+        disk.extend(data);
+    }
+    fs::write(d.file("docs.img"), disk).unwrap();
+    let rows = d.call(
+        &[
+            "scan",
+            "docs.img",
+            "--mode",
+            "deep",
+            "--types",
+            "dwg,rpm,raw",
+        ],
+        true,
+    );
+    let extensions: Vec<_> = rows.iter().map(|r| r["ext"].as_str().unwrap()).collect();
+    assert_eq!(extensions, ["dwg", "rpm", "nef", "arw", "raw"]);
+}

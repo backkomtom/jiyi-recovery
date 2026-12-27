@@ -3,7 +3,7 @@
 
 use jiyi_app::{
     live::{LiveScan, Status},
-    Access, Session, Source,
+    Access, ScanStage, Session, Source,
 };
 use serde_json::Value;
 use std::{
@@ -298,12 +298,26 @@ fn early_stop_automatically_recovers_names() {
     fs::write(&path, image).unwrap();
     let session = Session::new(Source::open(&path, false, Access::Desktop).unwrap());
     assert!(!session.volumes().is_empty(), "应识别为 FAT16 卷");
+    // Pause before the directory worker runs, then cancel and resume the same session.
+    let first = LiveScan::start(session, "deep".into(), false).unwrap();
+    first.control.pause();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !matches!(first.control.snapshot().stage, ScanStage::Directories(_)) {
+        assert!(Instant::now() < deadline, "等待目录阶段超时");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    first.control.stop();
+    let (session, result) = first.finish().unwrap();
+    result.unwrap();
+    assert!(session.notice.contains("停止目录快扫"));
+    assert!(!session.points["deep"].directories_done);
     let live = LiveScan::start(session, "deep".into(), false).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut stopped = false;
     loop {
         let snap = live.control.snapshot();
-        if snap.count > 0 && snap.status == Status::Running {
+        if snap.count > 0 && snap.status == Status::Running && matches!(snap.stage, ScanStage::Main)
+        {
             live.control.stop();
             stopped = true;
             break;
@@ -327,6 +341,7 @@ fn early_stop_automatically_recovers_names() {
         .rows
         .iter()
         .any(|h| h.name.starts_with("REPORTS/") && h.name.ends_with("LAN.TXT")));
+    assert!(session.points["deep"].directories_done);
     assert!(session.notice.contains("部分路径"));
     let names = |s: &Session| {
         s.index

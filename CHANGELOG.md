@@ -1,7 +1,12 @@
 # 发布记录
 
-## 未发布
+## 0.1.6 · 2026-12-28
 
+- 全区域深扫自动先查可读目录，按选定扩展名、范围和对齐筛选，同区间合并。可按特征查找 239 个扩展名，另有 24 个标星扩展名依赖目录记录。空闲块深扫仅按特征查找。
+- 扩展 WMV、WMA、FLV、MPEG/MPG、MTS、RMVB、FLAC、AAC、AMR、MDB、ACCDB、DBF、PST、OST、EML、MSG、MBOX、DWG R13–2000、ASCII STL、EPS、AI、BZ2、RPM、VSD、MOBI、OXPS 和 XML 识别。支持常见别名。
+- 新增单节目 MPEG-TS 深扫和多段重组。部分带 SeekHead、尾部 Cues 的 MKV/WebM 支持一处错位重组。TS 只确认连续片段，请核对时长。
+- 深扫支持部分 DNG、CR2、NEF、ARW、SQLite WAL、无 ID3 的 MP3、文本 DXF 和 STEP。可预览 TIFF 目录明确指向且在读取范围内的 JPEG 缩略图。
+- 加强 JPEG 扫描段和 Exif 边界、字体表目录、SQLite 首页和 7z 次头 CRC 检查。RAR 4/5 分卷提示收集同组文件。
 - 新增部分分片 MP4、多 `mdat` 视频和带 `idx1` 的传统 AVI 重组。支持索引中顺序不同且互不重叠的媒体块。视频重组上限提高到 64 段、累计间隙 32 MiB。缺少尾索引的分片视频在深扫中标为 C 级并提示核对时长。
 - 视频重组按块核对多个样本和帧内 NAL 边界，支持更多 AVC、HEVC 封装和固定大小样本。存在多种可行拼接或缺少断点证据时放弃拼接，输出的 C 级候选仍需播放核对。
 - PDF 深扫跟踪增量修订并检查交叉引用。RTF 按声明长度跳过二进制段。Office 文档交叉核对内容类型清单和主部件，WPS 备份识别改用 ZIP 条目名。

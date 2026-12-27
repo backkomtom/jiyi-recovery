@@ -807,7 +807,7 @@ fn settings(app: &App, info: &HomeInfo, ui: &mut Ui, cx: &Cx) -> Option<Choice> 
         (
             Icon::Layers,
             "深度扫描 · 全部区域",
-            "逐段识别文件，含现存文件",
+            "先查目录，再按文件特征查找",
         ),
     ];
     for (i, mode) in modes.into_iter().enumerate() {

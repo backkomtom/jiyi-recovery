@@ -44,7 +44,7 @@ pub(super) struct Parts {
     scratch: Option<&'static str>,
 }
 
-fn small_entry(body: &[u8], method: usize) -> Option<std::borrow::Cow<'_, [u8]>> {
+pub(super) fn small_entry(body: &[u8], method: usize) -> Option<std::borrow::Cow<'_, [u8]>> {
     const LIMIT: usize = 128 * 1024;
     if body.len() > LIMIT {
         return None;

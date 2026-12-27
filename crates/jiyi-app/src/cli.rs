@@ -28,6 +28,8 @@ const HELP: &str = concat!(
   lvm-list 来源 [--container 起点:长度]，访问逻辑卷加 --lv VG/LV
   阵列使用首成员作为来源，添加 --raid 0|1|5|6|10|linear|md --member 路径（缺盘用 -）
        [--stripe 65536] [--offset 0] [--layout left-symmetric]
+deep 先查可读目录，再按文件特征扫描。formats 列出特征类型。
+仅按目录查找的类型（如 txt、csv、py）可用于 deep，需有可读目录。
 扫描会话使用 .jiyi v1 格式。示例  jiyi-recover scan disk.img -s case.jiyi
 设备读取需 --allow-device。同盘写入可能永久覆盖待恢复内容，确认风险后加 --allow-same-disk。"
 );

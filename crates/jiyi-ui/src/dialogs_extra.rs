@@ -1187,6 +1187,7 @@ fn live_status(
     use jiyi_app::live::Status;
     match status {
         Status::Running | Status::Paused if memory_wait => "内存不足，自动等待",
+        Status::Running if matches!(stage, core::ScanStage::Directories(_)) => "目录快扫中",
         Status::Running if matches!(stage, core::ScanStage::Names(_)) => "核对原名中",
         Status::Running => "扫描中",
         Status::Paused => "已暂停",
@@ -1427,7 +1428,7 @@ impl App {
             format!("已发现 {} 项", dialog.count)
         };
         let progress = match dialog.stage {
-            core::ScanStage::Names(names) => format!(
+            core::ScanStage::Names(names) | core::ScanStage::Directories(names) => format!(
                 "卷 {} / {} · 已核对 {} 项",
                 names.volume, names.volumes, names.records
             ),

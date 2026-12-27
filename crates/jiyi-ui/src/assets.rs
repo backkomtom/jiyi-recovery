@@ -190,8 +190,8 @@ impl Icon {
             | "dpt" | "odp" | "otp" => Icon::FileOffice,
             "pdf" => Icon::FilePdf,
             "png" | "jpg" | "jpeg" | "gif" | "bmp" | "tif" | "tiff" | "webp" | "heic" | "heif"
-            | "psd" | "svg" | "svgz" | "ico" | "cur" | "qoi" | "cr3" | "dng" | "kra" | "ora"
-            | "xcf" | "avif" | "jxl" => Icon::FileImage,
+            | "psd" | "svg" | "svgz" | "ico" | "cur" | "qoi" | "cr3" | "cr2" | "nef" | "arw"
+            | "dng" | "kra" | "ora" | "xcf" | "avif" | "jxl" => Icon::FileImage,
             "mp4" | "mov" | "m4v" | "mkv" | "avi" | "wmv" | "flv" | "webm" | "3gp" | "3g2"
             | "mpg" | "mpeg" | "ts" | "mts" | "m2ts" | "vob" | "rmvb" | "rm" | "asf" | "mjpeg"
             | "mjpg" | "h264" | "h265" => Icon::FileVideo,

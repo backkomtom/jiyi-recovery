@@ -1309,8 +1309,9 @@ fn deep_scope_small_light_interactions() {
     let tables: Vec<_> = jiyi_app::formats::GROUPS[2]
         .1
         .split_whitespace()
-        .filter(|ext| catalog.contains(ext))
+        .filter(|ext| catalog.contains(ext) || jiyi_app::formats::directory_only(ext))
         .collect();
+    assert!(draft(&d).selected.contains("csv") && draft(&d).selected.contains("tsv"));
     assert_eq!(draft(&d).selected.len(), tables.len() + 1);
     assert!(tables.iter().all(|ext| draft(&d).selected.contains(*ext)));
     assert_eq!(scope_card(&d), card);

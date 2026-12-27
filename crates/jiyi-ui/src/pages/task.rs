@@ -223,7 +223,7 @@ pub fn task_page(app: &mut App, ui: &mut Ui, cx: &Cx, live_snap: Option<core::li
         job.cancel_label.as_str()
     };
     let stopping = job.stopping;
-    let lookup_allowed = job.lookup_allowed && !names;
+    let lookup_allowed = job.lookup_allowed && matches!(stage, ScanStage::Main);
     let live_handle = job.live.clone();
     let mut stop_requested = false;
     let mut pause_clicked = false;
@@ -251,7 +251,7 @@ pub fn task_page(app: &mut App, ui: &mut Ui, cx: &Cx, live_snap: Option<core::li
         } else {
             None
         };
-        task_header(ui, cx, &job, names, progress, state);
+        task_header(ui, cx, &job, stage, progress, state);
         ui.add_space(20.0);
         let (bar_rect, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), 10.0), Sense::hover());
@@ -265,7 +265,7 @@ pub fn task_page(app: &mut App, ui: &mut Ui, cx: &Cx, live_snap: Option<core::li
         }
         ui.add_space(24.0);
         let (captions, values): ([&str; 4], [String; 4]) = match (stage, visual) {
-            (ScanStage::Names(names), _) => (
+            (ScanStage::Names(names) | ScanStage::Directories(names), _) => (
                 ["当前卷", "卷内位置", "已核对记录", "已用时间"],
                 [
                     format!("{} / {}", names.volume, names.volumes),
@@ -523,7 +523,7 @@ fn task_header(
     ui: &mut Ui,
     cx: &Cx,
     job: &ActiveJob,
-    names: bool,
+    stage: ScanStage,
     progress: Option<f32>,
     state: Option<(&str, ChipKind)>,
 ) {
@@ -576,7 +576,9 @@ fn task_header(
     );
     overlay_ui(ui, title, Layout::left_to_right(Align::Center), |ui| {
         let reserve = if state.is_some() { 132.0 } else { 0.0 };
-        let label = if names && job.visual == JobVisual::Scan {
+        let label = if matches!(stage, ScanStage::Directories(_)) {
+            "深度扫描 · 先查找目录记录"
+        } else if matches!(stage, ScanStage::Names(_)) && job.visual == JobVisual::Scan {
             "补找原名与目录"
         } else {
             &job.title

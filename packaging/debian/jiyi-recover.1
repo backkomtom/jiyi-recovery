@@ -1,4 +1,4 @@
-.TH JIYI-RECOVER 1 "2026-12-27" "辑佚数据恢复 0.1.5"
+.TH JIYI-RECOVER 1 "2026-12-28" "辑佚数据恢复 0.1.6"
 .SH NAME
 jiyi-recover \- read-only file recovery and imaging
 .SH SYNOPSIS
@@ -137,7 +137,12 @@ Use \-\-next-batch for deep and free-space scans when the index fills.
 Quick scans read ext2/3/4, NTFS, FAT12, FAT16, FAT32, exFAT, HFS+, HFSX,
 unencrypted APFS, XFS, F2FS and supported Btrfs directories.
 Historical extents can be reused by later writes.
-Deep scans automatically check for matching metadata.
+Deep scans first check readable directories, then search for signatures.
+The formats command lists content detectors. Directory-only types such as
+txt, csv and py require deep mode and readable filesystem records.
+For example, \-\-mode deep \-\-types txt,pdf also searches for PDF signatures.
+A directory-only selection ends after the metadata pass. A resumed batch
+skips that pass. Identical data ranges are merged.
 Use \-\-find-names with \-\-resume to recheck an existing session, including
 a search for orphaned ext4 directory blocks in free space.
 Use a new file with \-s to retain the updated names and selections.

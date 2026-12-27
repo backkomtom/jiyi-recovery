@@ -132,7 +132,7 @@ pub(super) fn psd(src: &Probe, p: usize, max: usize, h: &[u8]) -> Option<Hit> {
     hit("psd", pos, "PSD 图层区与原始或 RLE 合成图像长度")
 }
 
-fn ebml_size(b: &[u8]) -> Option<(usize, usize)> {
+pub(crate) fn ebml_size(b: &[u8]) -> Option<(usize, usize)> {
     let width = b.first()?.leading_zeros() as usize + 1;
     if width > 8 {
         return None;
@@ -169,6 +169,17 @@ pub(super) fn matroska(src: &Probe, p: usize, max: usize, h: &[u8]) -> Option<Hi
     let body = src.read(p + start, length.min(65536)).ok()?;
     find(&body, b"\x15\x49\xa9\x66")?;
     find(&body, b"\x16\x54\xae\x6b")?;
+    if start + length <= 8 * MIB {
+        let data = src.read(p, start + length).ok()?;
+        if video::matroska_valid(&data, kind) == Some(false) {
+            return Some(Hit {
+                kind: kind.into(),
+                n: start + length,
+                grade: "C",
+                why: "MKV/WebM 索引或块未确认，可尝试查找碎片与视频".into(),
+            });
+        }
+    }
     hit(
         kind,
         start + length,
@@ -189,11 +200,26 @@ fn vint(b: &[u8], index: &mut usize) -> Option<usize> {
     None
 }
 
+fn rar_end(n: usize, version: usize, volume: bool) -> Option<Hit> {
+    let details = if volume {
+        "分卷片段，需收集同组其他分卷"
+    } else {
+        "归档结束标记"
+    };
+    Some(Hit {
+        kind: "rar".into(),
+        n,
+        why: format!("RAR {version} 块头 CRC · {details}"),
+        grade: if volume { "C" } else { "B" },
+    })
+}
+
 pub(super) fn rar(src: &Probe, p: usize, max: usize, h: &[u8]) -> Option<Hit> {
     let v5 = h.starts_with(b"Rar!\x1a\x07\x01\0");
     if !v5 && h[6] != 0 {
         return None;
     }
+    let mut volume = false;
     let mut pos = if v5 { 8 } else { 7 };
     for index in 0..32768 {
         if pos + 7 > max {
@@ -229,8 +255,12 @@ pub(super) fn rar(src: &Probe, p: usize, max: usize, h: &[u8]) -> Option<Hit> {
             } else {
                 0
             };
-            if kind == 5 && len == 0 && vint(&block, &mut offset)? & 1 == 0 {
-                return hit("rar", pos, "RAR 5 块头 CRC 与归档结束标记");
+            if kind == 1 {
+                volume |= vint(&block, &mut offset)? & 1 != 0;
+            }
+            if kind == 5 && len == 0 {
+                volume |= vint(&block, &mut offset)? & 1 != 0;
+                return rar_end(pos, 5, volume);
             }
             len
         } else {
@@ -240,8 +270,11 @@ pub(super) fn rar(src: &Probe, p: usize, max: usize, h: &[u8]) -> Option<Hit> {
                 return None;
             }
             let flags = u16le(&block, 3);
-            if block[2] == 0x7b && flags & 1 == 0 {
-                return hit("rar", pos, "RAR 4 块头 CRC 与归档结束标记");
+            if block[2] == 0x73 {
+                volume |= flags & 1 != 0;
+            }
+            if block[2] == 0x7b {
+                return rar_end(pos, 4, volume || flags & 1 != 0);
             }
             if block[2] == 0x74 && flags & 0x100 != 0 {
                 return None;

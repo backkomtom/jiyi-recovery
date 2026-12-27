@@ -16,10 +16,24 @@ fn hit(kind: &str, n: usize, why: &str) -> Option<Hit> {
         why: why.into(),
     })
 }
+fn partial(kind: &str, n: usize, why: &str) -> Option<Hit> {
+    Some(Hit {
+        kind: kind.into(),
+        n,
+        grade: "C",
+        why: why.into(),
+    })
+}
 mod binary;
+pub(crate) mod database;
 mod documents;
+mod drawing;
+mod legacy;
+mod mail;
+mod recordings;
 pub(super) use documents::pdf_status;
 mod extra;
+pub(crate) use extra::ebml_size;
 mod packages;
 mod structured;
 
@@ -245,6 +259,7 @@ pub(super) fn zip(b: &[u8]) -> Option<Hit> {
         let mut macro_file = false;
         let mut parts = packages::Parts::default();
         let mut uof = false;
+        let mut fixed_document = false;
         let mut content = None;
         for _ in 0..count {
             if i + 46 > e || le(b, i) != 0x02014b50 {
@@ -278,7 +293,20 @@ pub(super) fn zip(b: &[u8]) -> Option<Hit> {
                 b"xl/workbook.bin" => "xlsb",
                 b"visio/document.xml" => "vsdx",
                 b"doc.kml" => "kmz",
-                b"FixedDocumentSequence.fdseq" => "xps",
+                name if name.ends_with(b".fdseq") && !fixed_document => {
+                    fixed_document = true;
+                    let data =
+                        packages::small_entry(&b[body..body + le(b, i + 20)], u16le(b, i + 10));
+                    match data {
+                        Some(text)
+                            if find(&text, b"http://schemas.openxps.org/oxps/v1.0").is_some() =>
+                        {
+                            "oxps"
+                        }
+                        _ if name == b"FixedDocumentSequence.fdseq" => "xps",
+                        _ => kind,
+                    }
+                }
                 b"OFD.xml" => "ofd",
                 b"uof.xml" => {
                     uof = true;
@@ -391,49 +419,92 @@ fn gif(b: &[u8]) -> Option<Hit> {
         }
     }
 }
-fn mp3(b: &[u8]) -> Option<Hit> {
-    let mut i = 10;
-    for &x in b.get(6..10)? {
-        if x >= 128 {
-            return None;
-        }
-        i = (i - 10) * 128 + x as usize + 10
-    }
-    let mut frames = 0;
-    while i + 4 <= b.len() {
-        let h = be(b, i);
-        if h & 0xffe60000 != 0xffe20000 {
-            break;
-        }
-        let ver = (h >> 19) & 3;
-        let rate = (h >> 10) & 3;
-        if rate == 3 || ver == 1 {
-            break;
-        }
-        let kbps = if ver == 3 {
-            [
-                0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0,
-            ]
-        } else {
-            [
-                0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0,
-            ]
-        };
-        let speed = kbps[(h >> 12) & 15];
-        if speed == 0 {
-            break;
-        }
-        i += (if ver == 0 { 288000 } else { 144000 }) * speed / [44100, 48000, 32000][rate]
-            + ((h >> 9) & 1);
-        frames += 1;
-    }
-    if frames < 2 {
+fn is_aac(sig: &[u8]) -> bool {
+    matches!(sig, [0xff, 0xf0 | 0xf1 | 0xf8 | 0xf9])
+}
+fn is_mail(sig: &[u8]) -> bool {
+    sig == b"From " || sig.ends_with(b":")
+}
+fn access(h: &[u8]) -> bool {
+    matches!(
+        h.get(4..20),
+        Some(b"Standard Jet DB\0" | b"Standard ACE DB\0")
+    )
+}
+fn raw_audio(sig: &[u8]) -> bool {
+    matches!(sig, [0xff, 0xfa | 0xfb | 0xf2 | 0xf3 | 0xe2 | 0xe3])
+}
+
+fn audio_frame(h: usize, first: usize) -> Option<usize> {
+    if h & 0xffe60000 != 0xffe20000 || (h ^ first) & 0x180c00 != 0 {
         return None;
     }
-    if b.get(i..i + 3) == Some(b"TAG") {
-        i += 128
+    let ver = (h >> 19) & 3;
+    let rate = (h >> 10) & 3;
+    if rate == 3 || ver == 1 {
+        return None;
     }
-    hit("mp3", i, "ID3 与连续 MPEG 音频帧")
+    let kbps = if ver == 3 {
+        [
+            0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0,
+        ]
+    } else {
+        [
+            0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0,
+        ]
+    };
+    let speed = kbps[(h >> 12) & 15];
+    if speed == 0 {
+        return None;
+    }
+    let n = (if ver == 0 { 288000 } else { 144000 }) * speed / [44100, 48000, 32000][rate]
+        + ((h >> 9) & 1);
+    Some(n)
+}
+
+fn mp3(b: &[u8], final_window: bool) -> Option<Hit> {
+    let tagged = b.starts_with(b"ID3");
+    let mut i = 0;
+    if tagged {
+        i = 10;
+        for &x in b.get(6..10)? {
+            if x >= 128 {
+                return None;
+            }
+            i = (i - 10) * 128 + x as usize + 10
+        }
+    }
+    let mut frames = 0;
+    let first = be(b, i);
+    while i + 4 <= b.len() {
+        let h = be(b, i);
+        let Some(n) = audio_frame(h, first) else {
+            break;
+        };
+        if i + n > b.len() {
+            if !final_window {
+                return None;
+            }
+            break;
+        }
+        i += n;
+        frames += 1;
+    }
+    if frames < if tagged { 2 } else { 5 } || !final_window && i + 128 > b.len() {
+        return None;
+    }
+    if b.get(i..i + 3) == Some(b"TAG") && i + 128 <= b.len() {
+        i += 128;
+    }
+    hit(
+        "mp3",
+        i,
+        if tagged {
+            "ID3 与连续 MPEG 音频帧"
+        } else {
+            "连续 MPEG Layer III 帧，版本和采样率一致"
+        },
+    )
 }
 fn media(src: &Probe, p: usize, max: usize) -> Option<Hit> {
     let mut i = 0;
@@ -503,13 +574,49 @@ fn media(src: &Probe, p: usize, max: usize) -> Option<Hit> {
     }
 }
 // Skip APP segments so an embedded Exif thumbnail cannot truncate a JPEG.
-fn jpeg(b: &[u8]) -> Option<Hit> {
+pub(crate) fn seven_header(h: &[u8]) -> Option<(usize, usize)> {
+    if !h.starts_with(b"7z\xbc\xaf\x27\x1c\0")
+        || crc32fast::hash(h.get(12..32)?) as usize != le(h, 8)
+    {
+        return None;
+    }
+    let start = 32usize.checked_add(wide(h, 12))?;
+    Some((start, start.checked_add(wide(h, 20))?))
+}
+
+pub(crate) fn seven_crc(h: &[u8], next: &[u8]) -> bool {
+    (matches!(next.first(), Some(1 | 0x17)) || next.is_empty() && wide(h, 12) == 0)
+        && crc32fast::hash(next) as usize == le(h, 28)
+}
+
+fn exif(tiff: &[u8]) -> Option<()> {
+    let (offset, count) = match tiff.get(..4)? {
+        b"II*\0" => {
+            let off = le(tiff, 4);
+            (off, u16le(tiff, off))
+        }
+        b"MM\0*" => {
+            let off = be(tiff, 4);
+            (off, be(tiff, off) >> 16)
+        }
+        _ => return None,
+    };
+    (offset >= 8 && offset + 2 + count * 12 + 4 <= tiff.len()).then_some(())
+}
+
+pub(crate) fn jpeg(b: &[u8]) -> Option<Hit> {
+    if !b.starts_with(b"\xff\xd8\xff") {
+        return None;
+    }
     let mut pos = 2;
-    let mut image = false;
+    let mut components = None;
     let mut scan = false;
+    let mut scanned = false;
     while pos < b.len() {
         if scan {
-            pos += b[pos..].iter().position(|&x| x == 255)?;
+            let bytes = b[pos..].iter().position(|&x| x == 255)?;
+            pos += bytes;
+            scanned |= bytes > 0;
         }
         if b[pos] != 255 {
             return None;
@@ -519,89 +626,58 @@ fn jpeg(b: &[u8]) -> Option<Hit> {
         }
         let marker = *b.get(pos)?;
         pos += 1;
-        match marker {
-            0xd9 if scan && image => return hit("jpg", pos, "JPEG 帧、扫描段与结束标记"),
-            0xd8 | 0xd9 => return None,
-            0 | 0xd0..=0xd7 if scan => continue,
-            0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => image = true,
-            0xda => scan = true,
-            _ => {}
+        if scan && matches!(marker, 0 | 0xd0..=0xd7) {
+            scanned |= marker == 0;
+            continue;
+        }
+        if scan && !scanned {
+            return None;
+        }
+        scan = false;
+        if marker == 0xd9 && scanned {
+            return hit("jpg", pos, "JPEG 帧尺寸、扫描段、Exif 目录边界与结束标记");
+        }
+        if matches!(marker, 0 | 0xd0..=0xd9) {
+            return None;
         }
         let n = u16::from_be_bytes(b.get(pos..pos + 2)?.try_into().ok()?) as usize;
-        if n < 2 {
-            return None;
+        let segment = b.get(pos + 2..pos + n)?;
+        match marker {
+            0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => {
+                let count = *segment.get(5)? as usize;
+                if components.is_some()
+                    || count == 0
+                    || n != 8 + 3 * count
+                    || segment[1..3] == [0, 0]
+                    || segment[3..5] == [0, 0]
+                {
+                    return None;
+                }
+                components = Some(&segment[6..]);
+            }
+            0xda => {
+                let count = *segment.first()? as usize;
+                let ids = components?;
+                if !(1..=4).contains(&count) || n != 6 + 2 * count || count > ids.len() / 3 {
+                    return None;
+                }
+                for selector in segment[1..1 + count * 2].chunks_exact(2) {
+                    if !ids.chunks_exact(3).any(|c| c[0] == selector[0]) {
+                        return None;
+                    }
+                }
+                scan = true;
+                scanned = false;
+            }
+            0xe1 if segment.starts_with(b"Exif\0\0") => exif(&segment[6..])?,
+            _ => (),
         }
         pos += n;
     }
     None
 }
-fn tiff(b: &[u8]) -> Option<Hit> {
-    let little = b[0] == b'I';
-    let value = |pos: usize, width: usize| -> Option<usize> {
-        let raw = b.get(pos..pos + width)?;
-        Some(if little {
-            raw.iter()
-                .rev()
-                .fold(0usize, |acc, &v| acc * 256 + v as usize)
-        } else {
-            raw.iter().fold(0usize, |acc, &v| acc * 256 + v as usize)
-        })
-    };
-    let mut dir = value(4, 4)?;
-    let mut end = 8;
-    for _ in 0..64 {
-        let entries = value(dir, 2)?;
-        if entries == 0 || entries > 2048 {
-            return None;
-        }
-        let mut offsets = vec![];
-        let mut lengths = vec![];
-        for i in 0..entries {
-            let pos = dir + 2 + 12 * i;
-            let tag = value(pos, 2)?;
-            let width = match value(pos + 2, 2)? {
-                1 | 2 | 6 | 7 => 1,
-                3 | 8 => 2,
-                4 | 9 | 11 | 13 => 4,
-                5 | 10 | 12 => 8,
-                _ => return None,
-            };
-            let count = value(pos + 4, 4)?;
-            let len = width * count;
-            let addr = if len > 4 { value(pos + 8, 4)? } else { pos + 8 };
-            end = end.max(addr + len);
-            if end > b.len() {
-                return None;
-            }
-            if matches!(tag, 273 | 279 | 324 | 325) {
-                if count > 65536 || width > 4 {
-                    return None;
-                }
-                let list = if matches!(tag, 273 | 324) {
-                    &mut offsets
-                } else {
-                    &mut lengths
-                };
-                for j in 0..count {
-                    list.push(value(addr + j * width, width)?)
-                }
-            }
-        }
-        if offsets.is_empty() || offsets.len() != lengths.len() {
-            return None;
-        }
-        for (offset, len) in offsets.into_iter().zip(lengths) {
-            end = end.max(offset + len);
-        }
-        let next = dir + 2 + entries * 12;
-        end = end.max(next + 4);
-        dir = value(next, 4)?;
-        if dir == 0 {
-            return hit("tiff", end, "TIFF 目录及图像条带长度");
-        }
-    }
-    None
-}
+mod tiff;
+pub use tiff::embedded_jpeg;
 // A review may encounter thousands of damaged headers in the same MiB.
 // Share their overlapping look-ahead reads, bounded by the window plus the
 // 32 MiB parser limit. Charge each parser separately even for cached bytes.
@@ -649,6 +725,28 @@ fn probe(
     }
     let h = &window[..max.min(512)];
     match sig {
+        b"\x47\x40\x00" | b"\x47\x40\x11" => {
+            if matches!(h.get(4..7), Some(b"\x47\x40\x00" | b"\x47\x40\x11"))
+                && h.get(196) == Some(&0x47)
+                && h.get(388) == Some(&0x47)
+            {
+                return partial(
+                    "mts",
+                    video::transport::contiguous(src, p, max, 192)?,
+                    "MTS 192 字节包、节目表 CRC 与视频包连续，请核对时长",
+                );
+            }
+            if !video::transport::header(h) {
+                return None;
+            }
+            let n = video::transport::contiguous(src, p, max, 188)?;
+            return Some(Hit {
+                kind: "ts".into(),
+                n,
+                grade: "C",
+                why: "MPEG-TS 节目表 CRC 与视频包连续，仅确认片段，请核对时长".into(),
+            });
+        }
         office::MAGIC => {
             let n = office::length(src, p, max)?;
             let actual = n.min(max);
@@ -682,6 +780,21 @@ fn probe(
                 why: "复合文档分配表残留，目录损坏".into(),
             });
         }
+        b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\0\xaa\0\x62\xce\x6c" => {
+            return recordings::asf(src, p, max, h)
+        }
+        b".RMF" => return recordings::real(src, p, max, h),
+        b"\0\0\x01\xba" if h[4] & 0xc4 != 0x44 && h[4] & 0xf1 != 0x21 => return None,
+        b"FLV\x01" if !matches!(h[4], 1 | 4 | 5) || !(9..=4096).contains(&be(h, 5)) => return None,
+        b"BOOKMOBI" => return legacy::mobi(src, p, max, h),
+        b"!BDN" => return legacy::outlook(h, max),
+        b"\x03" => return database::dbase(src, p, max, h),
+        s if s.starts_with(b"solid") && find(h, b"facet normal ").is_none() => return None,
+        b"AC1012" | b"AC1014" | b"AC1015" => return legacy::dwg(h, max),
+        b"\xed\xab\xee\xdb" => return legacy::rpm(src, p, max, h),
+        b"BZh" if !matches!(h[3], b'1'..=b'9') || h.get(4..10)? != b"1AY&SY" => return None,
+        b"fLaC" if h[4] & 127 != 0 || be(h, 4) & 0xffffff != 34 => return None,
+        b"\x00\x01\x00\x00" if access(h) => (),
         b"OTTO"
         | b"\x00\x01\x00\x00"
         | b"wOFF"
@@ -700,7 +813,7 @@ fn probe(
         b"icns" => return extra::icns(src, p, max, h),
         b"8BPS" => return extra::psd(src, p, max, h),
         b"<svg" if !matches!(h[4], b' ' | b'\n' | b'\r' | b'\t' | b'>') => return None,
-        b"<?xml" if !extra::has_svg_root(h) && structured::xml_root(h).is_none() => return None,
+        b"<?xml" if !h[5].is_ascii_whitespace() => return None,
         s if s.starts_with(b"<")
             && !matches!(s, b"<svg" | b"<?xml" | b"<html" | b"<!DOCTYPE html")
             && structured::xml_root(h).is_none() =>
@@ -742,28 +855,25 @@ fn probe(
         }
         b"RIFF" => return riff(src, p, max, h),
         b"SQLite format 3\0" => {
-            let page = be(h, 16) >> 16;
-            let page = if page == 1 { 65536 } else { page };
-            if page < 512
-                || !page.is_power_of_two()
-                || h.len() < 100
-                || !matches!(h[18], 1 | 2)
-                || !matches!(h[19], 1 | 2)
-                || h[21..24] != [64, 32, 32]
-                || be(h, 28) == 0
-            {
-                return None;
-            }
-            return hit("sqlite", page * be(h, 28), "SQLite 页大小与总页数");
+            return hit(
+                "sqlite",
+                database::database(h)?,
+                "SQLite 页尺寸、首页 B 树与模式格式吻合",
+            )
         }
         b"7z\xbc\xaf\x27\x1c" => {
-            if crc32fast::hash(h.get(12..32)?) as usize != le(h, 8) {
+            let (start, end) = seven_header(h)?;
+            if end > max || end - start > 8 * MIB {
+                return None;
+            }
+            let next = src.read(p + start, end - start).ok()?;
+            if !seven_crc(h, &next) {
                 return None;
             }
             return hit(
                 "7z",
-                wide(h, 12).checked_add(wide(h, 20))?.checked_add(32)?,
-                "7z 起始头 CRC",
+                end,
+                "7z 起始头与 NextHeader 边界和 CRC 通过，内容待解压核对",
             );
         }
         b"PK\x03\x04" => return index.lookup(src, p, max, h),
@@ -821,8 +931,40 @@ fn probe(
         };
         let found = match sig {
             b"\x89MNG\r\n\x1a\n" | b"\x8bJNG\r\n\x1a\n" => binary::network_graphics(b),
+            b"\x37\x7f\x06\x82" | b"\x37\x7f\x06\x83" => {
+                database::wal(b, size == limit).and_then(|n| {
+                    hit(
+                        "wal",
+                        n,
+                        "SQLite WAL 头、盐值和逐帧滚动校验通过，截到最后可确认的提交点",
+                    )
+                })
+            }
+            b"\x00\x01\x00\x00" if access(h) => legacy::access(b, size == max),
+            b"FLV\x01" => recordings::flv(b, size == limit),
+            b"\0\0\x01\xba" => recordings::program(b, size == limit),
+            b"fLaC" => recordings::flac(b),
+            b"BZh" => legacy::bzip(b),
+            s if is_aac(s) => {
+                recordings::aac_prefix(b, src, p, max)?;
+                recordings::aac(b, size == limit)
+            }
+            s if is_mail(s) => {
+                mail::plausible(b, s == b"From ")?;
+                let found = mail::detect(b, s == b"From ", size == max);
+                if b.contains(&0) {
+                    return found;
+                }
+                found
+            }
+            s if s.starts_with(b"solid") => drawing::stl(b, size == limit),
+            b"%!PS-Adobe-" => drawing::eps(b, size == limit),
+            b"#!AMR\n" | b"#!AMR-WB\n" => recordings::amr(b, size == limit),
+            b"ISO-10303-21;" => drawing::step(b, size == limit),
+            s if s.ends_with(b"SECTION") => drawing::dxf(b, size == limit),
             b"qoif" => structured::qoi(b),
             b"<?xml" if extra::has_svg_root(h) => extra::svg(b),
+            b"<?xml" if structured::xml_root(b).is_none() => structured::declared_xml(b),
             b"<svg" => extra::svg(b),
             s if s.starts_with(b"<") && !matches!(s, b"<html" | b"<!DOCTYPE html") => {
                 structured::xml(b)
@@ -832,7 +974,7 @@ fn probe(
             b"\x89PNG\r\n\x1a\n" => png(b),
             b"GIF87a" | b"GIF89a" => gif(b),
             b"\xff\xd8\xff" => jpeg(b),
-            b"II*\0" | b"MM\0*" => tiff(b),
+            b"II*\0" | b"MM\0*" => tiff::detect(b),
             b"\xfd7zXZ\0" => {
                 if crc32fast::hash(&h[6..8]) as usize != le(h, 8) {
                     return None;
@@ -846,8 +988,36 @@ fn probe(
                     })
                     .and_then(|i| hit("xz", i, "XZ 头尾校验与压缩标记一致"))
             }
-            b"%PDF-" => documents::pdf(b, size == limit),
-            b"ID3" => mp3(b).filter(|r| r.n + 160 < size || size == max),
+            b"%PDF-" => documents::pdf(b, size == limit).map(|mut file| {
+                let pdf = &b[..file.n];
+                if find(pdf, b"/Illustrator").is_some() && find(pdf, b"/AIPrivateData").is_some() {
+                    file.kind = "ai".into();
+                }
+                file
+            }),
+            s if s == b"ID3" || raw_audio(s) => {
+                if s != b"ID3" {
+                    let first = be(b, 0);
+                    let mut offset = 0;
+                    for _ in 0..5 {
+                        if offset + 4 > size {
+                            break;
+                        }
+                        offset += audio_frame(be(b, offset), first)?;
+                    }
+                }
+                mp3(b, size == limit).map(|mut audio| {
+                    if size == limit
+                        && size < max
+                        && (audio.n + 4 > size
+                            || audio_frame(be(b, audio.n), be(b, audio.n)).is_some())
+                    {
+                        audio.grade = "C";
+                        audio.why = "MP3 达到探测上限，仅保留连续完整帧，请核对时长".into();
+                    }
+                    audio
+                })
+            }
             b"{\\rtf" => documents::rtf(b),
             b"\x1f\x8b\x08" => {
                 let mut gz = GzDecoder::new(b);
@@ -935,7 +1105,12 @@ fn probe(
         if found.is_some() || size == limit {
             return found;
         }
-        if (sig.starts_with(b"<") || sig.starts_with(b"BEGIN:")) && b.contains(&0) {
+        if (sig.starts_with(b"<")
+            || sig.starts_with(b"BEGIN:")
+            || sig.ends_with(b"SECTION")
+            || sig == b"ISO-10303-21;")
+            && b.contains(&0)
+        {
             return None;
         }
         size = if size < 65536 {
@@ -1019,7 +1194,7 @@ pub fn scan_windows(
         .collect();
     let selected = |ext: &str| scope.types.is_empty() || scope.types.contains(ext);
     let has_xml = formats::XML_ROOTS.iter().any(|&(_, ext)| selected(ext));
-    if has_xml || selected("svg") {
+    if has_xml || selected("svg") || selected("xml") {
         signatures.push(b"<?xml");
     }
     for &(prefix, ext) in formats::XML_ROOTS {
@@ -1028,6 +1203,12 @@ pub fn scan_windows(
         }
     }
     let ac = AhoCorasick::new(&signatures)?;
+    // A one-byte dBASE version in the automaton would mask longer signatures
+    // (including ZIP). Merge only plausible DBF headers into the scan order.
+    let dbf_pattern = signatures.len();
+    if selected("dbf") {
+        signatures.push(b"\x03");
+    }
     let stop = review_end.unwrap_or(bound).min(bound);
     let mut last = start;
     let mut hits = 0;
@@ -1055,6 +1236,11 @@ pub fn scan_windows(
         let scan_end = end.min(stop);
         let mut pos = begin.max(start);
         let mut skip = pos;
+        let mut ts_end = 0;
+        let mut mp3_end = 0;
+        let mut aac_end = 0;
+        let mut mpeg_end = 0;
+        let mut mail_end = 0;
         let mut declared_root = None;
         let mut index = ZipIndex::default();
         while pos < scan_end {
@@ -1083,12 +1269,21 @@ pub fn scan_windows(
             });
             let mut first_limited = None;
             let mut limited = 0usize;
-            // ftyp and ustar have signatures after the file start. A saved
-            // cursor must cover *all* pending starts, including these two.
+            // ftyp, MTS, BOOKMOBI and ustar signatures follow the file start. A saved
+            // cursor must cover all pending starts.
             let mut headers = ac.find_iter(bytes).filter_map(|m| {
                 let sig = signatures[m.pattern().as_usize()];
                 let back = match sig {
+                    b"\x47\x40\x00" | b"\x47\x40\x11"
+                        if bytes.get(m.start() + 192) == Some(&0x47)
+                            && bytes.get(m.start() + 384) == Some(&0x47)
+                            && !(bytes.get(m.start() + 188) == Some(&0x47)
+                                && bytes.get(m.start() + 376) == Some(&0x47)) =>
+                    {
+                        4
+                    }
                     b"ftyp" => 4,
+                    b"BOOKMOBI" => 60,
                     b"ustar" => 257,
                     _ => 0,
                 };
@@ -1096,7 +1291,18 @@ pub fn scan_windows(
                 (delta < MIB && pos + delta < scan_end).then_some((delta, m.pattern().as_usize()))
             });
             let mut ordered = Vec::new();
-            if review.is_some() {
+            if selected("dbf") {
+                for delta in memchr::memchr2_iter(
+                    3,
+                    0x83,
+                    &bytes[..bytes.len().min(MIB).min(scan_end - pos)],
+                ) {
+                    if database::dbase_header(&bytes[delta..]) {
+                        ordered.push((delta, dbf_pattern));
+                    }
+                }
+            }
+            if review.is_some() || !ordered.is_empty() {
                 ordered.extend(headers.by_ref());
                 ordered.sort_unstable();
             }
@@ -1105,6 +1311,16 @@ pub fn scan_windows(
             for (delta, pattern) in ordered.into_iter().chain(headers) {
                 let sig = signatures[pattern];
                 let p = pos + delta;
+                // A stream repeats its own headers. Keep looking for other
+                // formats inside the range even when reviewing dense regions.
+                if (p < ts_end && matches!(sig, b"\x47\x40\x00" | b"\x47\x40\x11"))
+                    || (p < mp3_end && raw_audio(sig))
+                    || (p < aac_end && is_aac(sig))
+                    || (p < mpeg_end && sig == b"\0\0\x01\xba")
+                    || (p < mail_end && is_mail(sig))
+                {
+                    continue;
+                }
                 if p < skip || scope.align != 0 && !(p as u64).is_multiple_of(scope.align) {
                     continue;
                 }
@@ -1156,11 +1372,14 @@ pub fn scan_windows(
                     limited += 1;
                     first_limited = Some(first_limited.unwrap_or(p).min(p));
                 }
-                if let Some(r) = found {
-                    if r.n < 12
-                        || r.n > end - p
-                        || !scope.types.is_empty() && !scope.types.contains(&r.kind)
+                if let Some(mut r) = found {
+                    if r.kind == "mpeg"
+                        && scope.types.contains("mpg")
+                        && !scope.types.contains("mpeg")
                     {
+                        r.kind = "mpg".into();
+                    }
+                    if r.n < 12 || r.n > end - p || !scope.matches_extension(&r.kind) {
                         continue;
                     }
                     // A declaration and its root describe the same document.
@@ -1179,12 +1398,30 @@ pub fn scan_windows(
                         src.emit(json!({"limit":"candidates", "position":p}))?;
                         return Ok(());
                     }
+                    if r.kind == "aac" {
+                        aac_end = p + r.n;
+                    }
+                    if matches!(r.kind.as_str(), "mpeg" | "mpg") {
+                        mpeg_end = p + r.n;
+                    }
+                    if matches!(r.kind.as_str(), "eml" | "mbox") {
+                        mail_end = p + r.n;
+                    }
+                    if matches!(r.kind.as_str(), "ts" | "mts") {
+                        ts_end = p + r.n;
+                    }
+                    if r.kind == "mp3" {
+                        mp3_end = p + r.n;
+                    }
                     hits += 1;
                     src.emit(json!({"name":format!("恢复_{p:012X}.{}",r.kind),"ranges":[[p,r.n]],"grade":r.grade,"why":r.why,"time":0}))?;
                     // A false positive in a dense window can span another file.
                     // Recheck all observed headers when the user requests it.
                     if review_end.is_none()
-                        && !matches!(r.kind.as_str(), "html" | "pdf" | "sqlite" | "bmp")
+                        && !matches!(
+                            r.kind.as_str(),
+                            "html" | "pdf" | "sqlite" | "bmp" | "pst" | "ost"
+                        )
                         && (r.grade == "A"
                             || r.grade == "B"
                             || (sig == b"<?xml" && r.kind == "svg"))
@@ -1224,6 +1461,75 @@ pub fn scan_windows(
 #[cfg(test)]
 mod tests {
     use super::*;
+    const PHOTO: &[u8] = b"\xff\xd8\xff\xc0\0\x0b\x08\0\x10\0\x10\x01\x01\x11\0\xff\xda\0\x08\x01\x01\0\0\x3f\0\x33\xff\xd9";
+    #[test]
+    fn jpeg_checks_dimensions_selectors_and_exif_before_grading() {
+        assert_eq!(jpeg(PHOTO).unwrap().n, PHOTO.len());
+        for i in [5, 8, 10, 18, 20] {
+            let mut broken = PHOTO.to_vec();
+            broken[i] = 0;
+            assert!(jpeg(&broken).is_none());
+            assert_eq!(assessment::assess(&broken, "jpg").0, "review");
+        }
+        let broken = [
+            &PHOTO[..2],
+            b"\xff\xe1\0\x10Exif\0\0II*\0\x08\0\0\0",
+            &PHOTO[2..],
+        ]
+        .concat();
+        assert!(jpeg(&broken).is_none());
+    }
+
+    #[test]
+    fn sub_ifd_and_thumbnail_ranges_are_bounded() {
+        let mut data = b"II*\0\x08\0\0\0".to_vec();
+        for rows in [
+            [(330u16, 4u16, 1u32, 38u32), (50706, 1, 4, 1)],
+            [(513, 4, 1, 68), (514, 4, 1, PHOTO.len() as u32)],
+        ] {
+            data.extend(2u16.to_le_bytes());
+            for (tag, ty, n, value) in rows {
+                data.extend(tag.to_le_bytes());
+                data.extend(ty.to_le_bytes());
+                data.extend(n.to_le_bytes());
+                data.extend(value.to_le_bytes());
+            }
+            data.extend([0; 4]);
+        }
+        data.extend(PHOTO);
+        assert_eq!(embedded_jpeg(&data), Some(PHOTO));
+        let found = tiff::detect(&data).unwrap();
+        assert_eq!((found.kind.as_str(), found.n), ("dng", data.len()));
+        data[18] = 8;
+        assert!(tiff::detect(&data).is_none());
+    }
+
+    #[test]
+    fn raw_mp3_requires_complete_consistent_frames() {
+        let mut frame = vec![0xff, 0xfb, 0x90, 0x64];
+        frame.resize(417, 0);
+        let mut track = frame.repeat(5);
+        assert_eq!(mp3(&track, true).unwrap().n, track.len());
+        assert!(mp3(&track[..track.len() - 1], true).is_none());
+        track[419] ^= 4;
+        assert!(mp3(&track, true).is_none());
+    }
+
+    #[test]
+    fn seven_zip_next_header_is_independently_checked() {
+        let mut file = b"7z\xbc\xaf\x27\x1c\0\x04".to_vec();
+        file.resize(32, 0);
+        file[20] = 2;
+        file.extend([1, 0]);
+        let next = crc32fast::hash(&file[32..]);
+        file[28..32].copy_from_slice(&next.to_le_bytes());
+        let start = crc32fast::hash(&file[12..32]);
+        file[8..12].copy_from_slice(&start.to_le_bytes());
+        assert_eq!(assessment::assess(&file, "7z").0, "limited");
+        file[33] ^= 1;
+        assert_eq!(assessment::assess(&file, "7z").0, "review");
+    }
+
     #[test]
     fn review_reserves_whole_candidates() {
         for per_header in [0, 65_536, READ_BUDGET] {

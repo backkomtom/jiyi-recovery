@@ -284,6 +284,8 @@ impl Hit {
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Point {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub directories_done: bool,
     #[serde(default, skip_serializing_if = "formats::Scope::is_default")]
     pub scope: formats::Scope,
     pub position: u64,
@@ -316,6 +318,7 @@ impl Point {
         self.scope.validate(size)?;
         let bound = self.scope.end.unwrap_or(size);
         if !MODES.contains(&mode)
+            || mode != "deep" && (self.directories_done || self.scope.needs_directory())
             || mode == "quick" && !self.scope.is_default()
             || self.position > bound
             || self.position < self.scope.start
@@ -416,6 +419,12 @@ pub struct Index {
     pub(crate) merge_revision: u64,
     stale_replaced: usize,
 }
+enum Origin<'a> {
+    Session,
+    Scan(&'a str),
+    Directory(&'a formats::Scope),
+}
+
 impl Index {
     fn lookup_summary(&self, before: usize) -> String {
         let added = self.rows.len() - before;
@@ -595,11 +604,16 @@ impl Index {
         &mut self,
         src: &Source,
         mut row: Value,
-        mode: &str,
+        origin: Origin<'_>,
         v: Volume,
-        import: bool,
         publish_count: bool,
     ) -> Result<()> {
+        let import = matches!(origin, Origin::Session);
+        let mode = match origin {
+            Origin::Scan(mode) => mode,
+            Origin::Directory(_) => "quick",
+            Origin::Session => "",
+        };
         if !row.is_object() {
             return Err("候选记录无效".into());
         }
@@ -663,6 +677,21 @@ impl Index {
         }
         if !import && h.encoded.is_empty() && h.name.contains(WPS) {
             wps::normalize(&mut h, &src.file)?;
+        }
+        if let Origin::Directory(scope) = origin {
+            // Positions are absolute here, including partition and DUP offsets.
+            // Filter every physical extent, not just the first logical byte.
+            if h.path_state == "unknown"
+                || !scope.matches_extension(&h.ext)
+                || scope.align != 0 && !h.ranges[0].0.is_multiple_of(scope.align)
+                || codec::physical(&h.ranges, &h.encoded)
+                    .iter()
+                    .any(|&(start, n)| {
+                        start < scope.start || start + n > scope.end.unwrap_or(src.size)
+                    })
+            {
+                return Ok(());
+            }
         }
         if let Some(&index) = self.by_range.get(&h.ranges) {
             if import {
@@ -863,6 +892,7 @@ impl std::error::Error for ReviewLookupError {
 pub enum ScanStage {
     #[default]
     Main,
+    Directories(NameProgress),
     Names(NameProgress),
     Review(ReviewProgress),
 }
@@ -883,7 +913,7 @@ impl ScanStage {
     pub fn processed_range(self, position: u64, bound: u64, start: u64) -> (u64, u64) {
         match self {
             Self::Main => (position.saturating_sub(start), bound.saturating_sub(start)),
-            Self::Names(_) => (0, 0),
+            Self::Directories(_) | Self::Names(_) => (0, 0),
             Self::Review(review) => (review.processed, review.total),
         }
     }
@@ -1018,6 +1048,9 @@ impl Session {
         let found = base.map(|n| self.volume_at(n)).transpose()?;
         if found != self.found {
             self.points.remove("quick");
+            if let Some(deep) = self.points.get_mut("deep") {
+                deep.directories_done = false;
+            }
         }
         self.found = found;
         Ok(())
@@ -1026,6 +1059,9 @@ impl Session {
         scope.validate(self.src.size)?;
         if !matches!(mode, "free" | "deep") {
             return Err("指定类型、范围及对齐仅适用于深扫".into());
+        }
+        if mode == "free" && scope.needs_directory() {
+            return Err("所选格式需要目录记录，请使用全部区域深扫".into());
         }
         let point = self.points.entry(mode.into()).or_default();
         if scope != point.scope {
@@ -1178,7 +1214,7 @@ impl Session {
             let (_, data) = line.split_once('\t').ok_or("无效会话行")?;
             let row = serde_json::from_str(data)?;
             if header.is_some() {
-                if let Err(error) = index.add(&self.src, row, "", volume, true, true) {
+                if let Err(error) = index.add(&self.src, row, Origin::Session, volume, true) {
                     return Err(match error.to_string().as_str() {
                         "memory" | "batch" => {
                             "载入会话的内存不足，请选择较小的会话或在可用内存更充足的设备上打开。"
@@ -1248,6 +1284,12 @@ impl Session {
         } else {
             running()?
         }
+        let directory = matches!(stage, ScanStage::Directories(_));
+        let scope = directory.then(|| self.points["deep"].scope.clone());
+        let origin = |mode| match &scope {
+            Some(scope) => Origin::Directory(scope),
+            None => Origin::Scan(mode),
+        };
         let lookup = matches!(action, "names" | "link" | "link-free");
         let fragments = action == "fragments";
         let mode = if lookup {
@@ -1285,13 +1327,18 @@ impl Session {
         let mut limited = 0;
         let mut cursor = None;
         let mut temporary = Point::default();
-        let point = if lookup || review.is_some() {
+        let point = if directory || lookup || review.is_some() {
             &mut temporary
         } else {
             self.points.entry(mode.into()).or_default()
         };
         let prior = point.fragment_limited.unwrap_or(0);
         self.index.refresh_budget(false);
+        // Leave room for signatures even on volumes with millions of live entries.
+        let directory_cap = scope
+            .as_ref()
+            .filter(|s| s.has_signatures())
+            .map(|_| self.index.used + self.index.cap.saturating_sub(self.index.used) / 2);
         let control = observer.as_ref().map(|o| o.control.clone());
         proc.monitor_with(control.as_ref(), |p| {
             if lookup {
@@ -1313,7 +1360,7 @@ impl Session {
             loop {
                 stage.publish(
                     observer.as_deref(),
-                    (!lookup).then_some(point.position),
+                    (!lookup && !directory).then_some(point.position),
                     self.index.rows.len(),
                 );
                 if let Some(o) = observer.as_mut() {
@@ -1334,9 +1381,11 @@ impl Session {
                     }
                 }
                 if let Some(n) = row["sparse_skipped"].as_u64() {
-                    if lookup {
-                        self.notice =
-                            format!("ext4 路径核对时跳过 {n} 次含空洞、未写入或不完整的映射。");
+                    if lookup || directory {
+                        if self.notice.is_empty() {
+                            self.notice =
+                                format!("ext4 路径核对时跳过 {n} 次含空洞、未写入或不完整的映射。");
+                        }
                     } else {
                         point.sparse_skipped = point.sparse_skipped.saturating_add(n);
                     }
@@ -1381,10 +1430,10 @@ impl Session {
                 }
                 if let Some(offset) = row["position"].as_u64() {
                     let position = volume.base + offset;
-                    if let ScanStage::Names(names) = stage {
+                    if let ScanStage::Names(names) | ScanStage::Directories(names) = stage {
                         names.position = Some(offset);
                     }
-                    if observer.is_none() {
+                    if observer.is_none() && !directory {
                         POSITION.store(position, Relaxed);
                     }
                     if fragments && offset > 0 && offset < volume.len {
@@ -1398,17 +1447,20 @@ impl Session {
                     }
                     continue;
                 }
+                if directory_cap.is_some_and(|cap| self.index.used >= cap) {
+                    return Err("目录预扫已达到索引预算，可缩小范围或单独快速扫描".into());
+                }
                 let restart = row["ranges"][0][0].as_u64();
                 if let Err(e) =
                     self.index
-                        .add(&self.src, row, mode, volume, false, observer.is_none())
+                        .add(&self.src, row, origin(mode), volume, observer.is_none())
                 {
                     if !lookup && !fragments && end.is_none() && action != "quick" {
                         point.position = restart.unwrap_or(point.position)
                     }
                     return Err(e);
                 }
-                if let ScanStage::Names(names) = stage {
+                if let ScanStage::Names(names) | ScanStage::Directories(names) = stage {
                     names.records += 1;
                 }
             }
@@ -1472,7 +1524,8 @@ impl Session {
         matches!(self.mode.as_str(), "free" | "deep")
             && !self.index.rows.is_empty()
             && self.points.get(&self.mode).is_some_and(|p| {
-                matches!(p.limit_reached.as_str(), "candidates" | "index" | "batch")
+                p.scope.has_signatures()
+                    && matches!(p.limit_reached.as_str(), "candidates" | "index" | "batch")
                     && p.position < p.scope.end.unwrap_or(self.src.size)
             })
     }
@@ -1516,6 +1569,72 @@ impl Session {
         self.index.mark_conflicts();
         result
     }
+    fn scan_directories(
+        &mut self,
+        mut observer: Option<&mut live::Observer>,
+    ) -> Result<ScanOutcome> {
+        let volumes = self.volumes();
+        let mut stage = ScanStage::Directories(NameProgress {
+            volumes: volumes.len(),
+            ..Default::default()
+        });
+        let mut failures = Vec::new();
+        for (i, volume) in volumes.into_iter().enumerate() {
+            if let ScanStage::Directories(progress) = &mut stage {
+                progress.volume = i + 1;
+                progress.position = None;
+            }
+            stage.publish(observer.as_deref(), None, self.index.rows.len());
+            let result = self.execute_observed(
+                "quick",
+                volume,
+                0,
+                None,
+                observer.as_deref_mut(),
+                &mut stage,
+            );
+            self.src.check()?;
+            if observer
+                .as_ref()
+                .map_or_else(stopped, |o| o.control.stopping())
+            {
+                self.notice = "已停止目录快扫，已保留结果。继续深扫时会重新核对目录。".into();
+                return Ok(ScanOutcome::Stopped);
+            }
+            if let Err(error) = result {
+                let reason = error.to_string();
+                let point = self.points.get_mut("deep").unwrap();
+                if matches!(
+                    reason.as_str(),
+                    "memory" | "index" | "batch" | "reads" | "probes" | "candidates"
+                ) && (!point.scope.has_signatures() || reason == "memory")
+                {
+                    point.limit_reached = reason;
+                    self.notice =
+                        "目录快扫达到上限，已保留结果。请缩小扫描范围或按分区扫描。".into();
+                    return Ok(ScanOutcome::Completed);
+                }
+                failures.push(format!("卷 {}：{error}", i + 1));
+            }
+        }
+        let point = self.points.get_mut("deep").unwrap();
+        point.directories_done = failures.is_empty();
+        if !point.directories_done {
+            let warning = format!(
+                "目录快扫未完成，依赖目录的结果可能不全。{}",
+                failures.join("，")
+            );
+            if !point.scope.has_signatures() && self.index.rows.is_empty() {
+                return Err(warning.into());
+            }
+            if !point.scope.has_signatures() {
+                point.limit_reached = "engine".into();
+            }
+            self.notice = warning;
+        }
+        Ok(ScanOutcome::Completed)
+    }
+
     fn scan_inner(
         &mut self,
         mode: &str,
@@ -1547,6 +1666,39 @@ impl Session {
         let bound = p.scope.end.unwrap_or(self.src.size);
         if observer.is_none() {
             TOTAL.store(bound, Relaxed);
+        }
+        let signatures = p.scope.has_signatures();
+        let needs_directory = p.scope.needs_directory();
+        let begin_directory = mode == "deep" && !p.directories_done && p.batch_start.is_none();
+        if mode == "deep" && (self.src.partial.is_some() || self.volumes().is_empty()) {
+            if !signatures {
+                return Err("所选格式需要文件系统目录记录，当前来源没有可用目录，请先查找分区或选择其他类型".into());
+            }
+            if needs_directory {
+                self.notice = "当前来源没有可用目录，仅按所选文件特征扫描。".into();
+            }
+        } else if begin_directory {
+            if !restart && self.points.get("quick").is_some_and(|q| q.complete) {
+                self.points.get_mut("deep").unwrap().directories_done = true;
+            } else {
+                let outcome = self.scan_directories(observer.as_deref_mut())?;
+                if observer.is_none() {
+                    set_scan_stage(ScanStage::Main);
+                }
+                if outcome == ScanOutcome::Stopped || !self.points["deep"].limit_reached.is_empty()
+                {
+                    return Ok(outcome);
+                }
+            }
+        }
+        if mode == "deep" && !signatures {
+            let point = self.points.get_mut("deep").unwrap();
+            point.position = bound;
+            point.complete = true;
+            if self.notice.is_empty() {
+                self.notice = "所选类型依赖文件系统记录，已完成目录快扫。".into();
+            }
+            return Ok(ScanOutcome::Completed);
         }
         let mut stage = ScanStage::Main;
         let result = if mode == "quick" {
@@ -1650,7 +1802,8 @@ impl Session {
                     self.src.check()?;
                     return Ok(ScanOutcome::Stopped);
                 }
-                self.notice = format!("原名核对未完成，可稍后补找原名。{e}");
+                self.notice
+                    .push_str(&format!("\n原名核对未完成，可稍后补找原名。{e}"));
                 self.src.check()?;
             }
         }
@@ -1867,7 +2020,7 @@ mod tests {
         row.alternates = vec!["z".repeat(4096); 8];
         let index = &mut session.index;
         index.cap = row.cost() - 1;
-        let result = index.add(&session.src, json!(row), "", volume, true, false);
+        let result = index.add(&session.src, json!(row), Origin::Session, volume, false);
         assert_eq!(result.unwrap_err().to_string(), "memory");
         assert!(index.rows.is_empty() && index.by_range.is_empty());
         assert_eq!((index.used, index.spans, index.present_count), (0, 0, 0));
@@ -1875,12 +2028,12 @@ mod tests {
         for start in [16, 64] {
             row.ranges = vec![(start, 32)];
             index
-                .add(&session.src, json!(row), "", volume, true, false)
+                .add(&session.src, json!(row), Origin::Session, volume, false)
                 .unwrap();
         }
         assert_eq!(index.used, index.cap);
         row.ranges = vec![(128, 32)];
-        let result = index.add(&session.src, json!(row), "", volume, true, false);
+        let result = index.add(&session.src, json!(row), Origin::Session, volume, false);
         assert_eq!(result.unwrap_err().to_string(), "memory");
         assert_eq!((index.rows.len(), index.present_count), (2, 2));
         let old = index.rows[0].clone();
@@ -1905,14 +2058,14 @@ mod tests {
         row.selected = 1;
         session
             .index
-            .add(&session.src, json!(row), "", volume, true, false)
+            .add(&session.src, json!(row), Origin::Session, volume, false)
             .unwrap();
         let mut incoming = json!(row);
         incoming["current"] = json!(false);
         incoming["name"] = json!("new.txt");
         session
             .index
-            .add(&session.src, incoming, "quick", volume, false, false)
+            .add(&session.src, incoming, Origin::Scan("quick"), volume, false)
             .unwrap();
         let updated = session.index.item(1).unwrap();
         assert_eq!(updated.name, "new.txt");
@@ -1977,7 +2130,7 @@ mod tests {
         unknown.as_object_mut().unwrap().remove("current");
         session
             .index
-            .add(&session.src, unknown, "", volume, true, false)
+            .add(&session.src, unknown, Origin::Session, volume, false)
             .unwrap();
         assert_eq!(session.index.present_count, 0);
 
@@ -1985,7 +2138,7 @@ mod tests {
         known.selected = 1;
         session
             .index
-            .add(&session.src, json!(known), "", volume, true, false)
+            .add(&session.src, json!(known), Origin::Session, volume, false)
             .unwrap();
         assert_eq!(session.index.present_count, 1);
         assert_eq!(session.index.rows[1].selected, 1);
@@ -1995,14 +2148,20 @@ mod tests {
         found["path_state"] = json!("full");
         session
             .index
-            .add(&session.src, found.clone(), "deep", volume, false, false)
+            .add(
+                &session.src,
+                found.clone(),
+                Origin::Scan("deep"),
+                volume,
+                false,
+            )
             .unwrap();
         assert_eq!(session.index.present_count, 2);
         assert_eq!(session.index.rows[0].selected, 0);
         found["current"] = json!(false);
         session
             .index
-            .add(&session.src, found, "deep", volume, false, false)
+            .add(&session.src, found, Origin::Scan("deep"), volume, false)
             .unwrap();
         assert_eq!(session.index.present_count, 1);
         assert_eq!(session.index.rows.len(), 2);
@@ -2025,7 +2184,7 @@ mod tests {
         for row in [original.clone(), deleted.clone()] {
             session
                 .index
-                .add(&session.src, json!(row), "", volume, true, false)
+                .add(&session.src, json!(row), Origin::Session, volume, false)
                 .unwrap();
         }
         let mut inode = json!({
@@ -2036,7 +2195,13 @@ mod tests {
         for _ in 0..2 {
             session
                 .index
-                .add(&session.src, inode.clone(), "quick", volume, false, false)
+                .add(
+                    &session.src,
+                    inode.clone(),
+                    Origin::Scan("quick"),
+                    volume,
+                    false,
+                )
                 .unwrap();
         }
         inode["ranges"] = json!([[2048, 64]]);
@@ -2044,14 +2209,14 @@ mod tests {
         inode["path_state"] = json!("full");
         session
             .index
-            .add(&session.src, inode, "quick", volume, false, false)
+            .add(&session.src, inode, Origin::Scan("quick"), volume, false)
             .unwrap();
         assert_eq!(session.index.present_count, 1);
 
         let mut reopened = Index::default();
         for row in &session.index.rows {
             reopened
-                .add(&session.src, json!(row), "", volume, true, false)
+                .add(&session.src, json!(row), Origin::Session, volume, false)
                 .unwrap();
         }
         assert_eq!(reopened.present_count, 1);

@@ -267,6 +267,7 @@ pub fn decode_preview_image(data: &[u8]) -> Option<image::RgbaImage> {
     if data.len() < 12 {
         return None;
     }
+    let data = jiyi_core::embedded_jpeg(data).unwrap_or(data);
     let format = image::guess_format(data).ok()?;
     if !matches!(
         format,

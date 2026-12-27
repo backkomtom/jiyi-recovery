@@ -57,6 +57,8 @@ pub(super) fn probe(src: &Probe, p: usize, max: usize, h: &[u8], sig: &[u8]) -> 
                 return None;
             }
             let table = read(12, count * 16)?;
+            let mut tags = std::collections::HashSet::new();
+            let mut intervals = Vec::with_capacity(count);
             let mut head = false;
             let mut glyphs = false;
             let mut cmap = false;
@@ -66,6 +68,14 @@ pub(super) fn probe(src: &Probe, p: usize, max: usize, h: &[u8], sig: &[u8]) -> 
                 if !off.is_multiple_of(4) || off < 12 + 16 * count || off + len > max {
                     return None;
                 }
+                if !tags.insert(&row[..4])
+                    || !row[..4].iter().all(|b| b.is_ascii_graphic() || *b == b' ')
+                {
+                    return None;
+                }
+                if len > 0 {
+                    intervals.push((off, off + len));
+                }
                 end = end.max(off + len);
                 match &row[..4] {
                     b"head" if len >= 54 => head = be(&read(off + 12, 4)?, 0) == 0x5f0f3cf5,
@@ -74,7 +84,8 @@ pub(super) fn probe(src: &Probe, p: usize, max: usize, h: &[u8], sig: &[u8]) -> 
                     _ => (),
                 }
             }
-            if !head || !glyphs || !cmap {
+            intervals.sort_unstable();
+            if !head || !glyphs || !cmap || intervals.windows(2).any(|w| w[0].1 > w[1].0) {
                 return None;
             }
             let pad = end.next_multiple_of(4) - end;

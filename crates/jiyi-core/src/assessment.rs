@@ -326,15 +326,47 @@ pub(super) fn assess(data: &[u8], ext: &str) -> Verdict {
     }
     match ext {
         "png" => png(data, &mut (64 * MIB)),
+        "ts" if video::transport::length(data) == Some(data.len()) => {
+            ("limited", "MPEG-TS 节目表和包计数连续，请核对时长")
+        }
+        "ts" if video::transport::header(data) => ("review", "视频包不连续或节目表未确认"),
+        "mkv" | "webm" => match video::matroska_valid(data, ext) {
+            Some(true) => ("limited", "Segment、块边界与 Cues 一致，请播放核对"),
+            Some(false) => ("review", "无法核实块边界或索引，请播放核对"),
+            None => ("unchecked", "缺少支持的有限段或索引"),
+        },
         _ if movie_type(ext) => movie(data, false),
         _ if formats::xml_type(ext) && data.len() > 8 * MIB => LIMIT,
         _ if formats::xml_type(ext) && carve::xml_matches(data, ext) => {
             ("ok", "XML 根元素和文档边界吻合")
         }
         _ if formats::xml_type(ext) => ("review", "未确认 XML 类型或文档边界，请核对副本"),
-        "jpg" | "jpeg" if data.starts_with(b"\xff\xd8\xff") && data.ends_with(b"\xff\xd9") => {
-            ("limited", "JPEG 首尾通过，图像内容待核对")
+        "jpg" | "jpeg" if carve::jpeg(data).is_some_and(|r| r.n == data.len()) => {
+            ("limited", "JPEG 帧与扫描段边界通过，请核对实际画面")
         }
+        "sqlite" | "sqlite3" | "db" | "db3" if data.starts_with(b"SQLite format 3\0") => {
+            if carve::database::database(data) == Some(data.len()) {
+                ("limited", "SQLite 首页 B 树与声明页数吻合")
+            } else {
+                BROKEN
+            }
+        }
+        "wal" => {
+            if carve::database::wal(data, true) == Some(data.len()) {
+                (
+                    "limited",
+                    "WAL 滚动校验通过，末帧为提交点，请核对所属数据库",
+                )
+            } else {
+                BROKEN
+            }
+        }
+        "7z" => match carve::seven_header(data) {
+            Some((start, end)) if end == data.len() && carve::seven_crc(data, &data[start..]) => {
+                ("limited", "7z 双头 CRC 通过，请解压检验数据流")
+            }
+            _ => BROKEN,
+        },
         "pdf" => carve::pdf_status(data),
         "wps" | "wpt" | "et" | "ett" | "dps" | "dpt" => ("limited", "请在 WPS 中核对专有格式"),
         "jpg" | "jpeg" | "doc" | "xls" | "ppt" | "docx" | "xlsx" | "pptx" | "docm" | "xlsm"

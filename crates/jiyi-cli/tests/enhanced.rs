@@ -958,6 +958,38 @@ fn f2fs_image(text: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn deep_scans_directories_within_scope_and_merges_identical_content() {
+    let d = Case::new();
+    fs::write(d.file("disk.img"), f2fs_image(VCARD)).unwrap();
+    let scan = |extra: &[&str]| {
+        let mut args = vec!["scan", "disk.img", "--mode", "deep"];
+        args.extend_from_slice(extra);
+        d.call(&args, true)
+    };
+    for args in [
+        &["--types", "txt"][..],
+        &["--types", "txt,vcf", "-s", "mixed.jiyi"],
+        &["--resume", "mixed.jiyi"],
+        &[],
+    ] {
+        let rows = scan(args);
+        assert_eq!(rows.len(), 1, "{args:?}: {rows:?}");
+        assert_eq!(rows[0]["name"], "note.txt");
+        assert_eq!(rows[0]["mode"], "quick");
+    }
+    let session = fs::read_to_string(d.file("mixed.jiyi")).unwrap();
+    let meta: Value = serde_json::from_str(session.lines().next().unwrap()).unwrap();
+    assert_eq!(meta["checkpoints"]["deep"]["directories_done"], true);
+    assert!(meta["checkpoints"].get("quick").is_none());
+    assert!(scan(&["--types", "pdf"]).is_empty());
+    assert!(scan(&["--types", "txt,vcf", "--range", "0:4096"]).is_empty());
+    fs::write(d.file("bare.img"), [VCARD, &[0; 4096]].concat()).unwrap();
+    d.call(&["scan", "bare.img", "--types", "txt"], false);
+    let rows = d.call(&["scan", "bare.img", "--types", "txt,vcf"], true);
+    assert_eq!(rows[0]["ext"], "vcf");
+}
+
+#[test]
 fn f2fs_quick_scan_previews_and_exports_named_file() {
     let d = Case::new();
     let text = b"Offline F2FS file content\n";

@@ -275,6 +275,7 @@ const MAIN_STREAMS: &[(&str, &str)] = &[
     ("/Workbook", "xls"),
     ("/Book", "xls"),
     ("/PowerPoint Document", "ppt"),
+    ("/VisioDocument", "vsd"),
 ];
 
 pub fn inspect(data: &[u8], extract: bool) -> Option<Info> {
@@ -403,12 +404,23 @@ fn inspect_reader(reader: impl Read + Seek, extract: bool) -> Option<Info> {
                 encrypted |= protected
             }
             "ppt" | "dps" => valid = ppt(&main, 0, &mut text),
+            "vsd" => valid = main.starts_with(b"Visio (TM) Drawing") && main.len() >= 32,
             _ => {}
         }
         if encrypted || valid {
             break;
         }
         text.clear();
+    }
+    if ext == "ole" && names.iter().any(|s| s == "/__properties_version1.0") {
+        let props = read("/__properties_version1.0");
+        if props.len() >= 48
+            && (props.len() - 32).is_multiple_of(16)
+            && names.iter().any(|s| s.starts_with("/__substg1.0_"))
+        {
+            ext = "msg";
+            valid = true;
+        }
     }
     if extract {
         for name in &names {

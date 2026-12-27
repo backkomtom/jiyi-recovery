@@ -331,3 +331,36 @@ pub(super) fn xml(b: &[u8]) -> Option<Hit> {
     }
     hit(ext, n, "XML 根元素、子元素与文档边界吻合")
 }
+
+// Generic XML needs an explicit declaration. Keep the dedicated validators
+// for known document types, including their more restrictive root checks.
+pub(super) fn declared_xml(b: &[u8]) -> Option<Hit> {
+    let root = b
+        .get(find(b, b"?>")? + 2..)?
+        .trim_ascii_start()
+        .strip_prefix(b"<")?;
+    let len = root
+        .iter()
+        .position(|c| c.is_ascii_whitespace() || *c == b'>')?;
+    if !(1..=128).contains(&len) {
+        return None;
+    }
+    let close = [b"</".as_slice(), &root[..len], b">"].concat();
+    let end = find(b, &close)? + close.len();
+    if end > 8 * MIB {
+        return None;
+    }
+    let text = std::str::from_utf8(&b[..end]).ok()?;
+    let doc = roxmltree::Document::parse_with_options(
+        text,
+        roxmltree::ParsingOptions {
+            nodes_limit: 100_000,
+            ..Default::default()
+        },
+    )
+    .ok()?;
+    if !doc.root_element().children().any(|n| n.is_element()) {
+        return None;
+    }
+    hit("xml", end, "XML 声明、根元素与子元素闭合")
+}

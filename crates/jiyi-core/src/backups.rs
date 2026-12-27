@@ -68,24 +68,14 @@ fn hint(file: &File, size: usize) -> io::Result<&'static str> {
     let mut bytes = vec![0; size.min(8192)];
     file.read_exact_at(&mut bytes, 0)?;
     if bytes.starts_with(b"PK\x03\x04") {
-        if size > bytes.len() {
-            let mut tail = [0; 8192];
+        let mut tail = [0; 8192];
+        let end = if size > bytes.len() {
             file.read_exact_at(&mut tail, (size - 8192) as u64)?;
-            bytes.extend_from_slice(&tail);
-        }
-        if find(&bytes, b"uof.xml").is_some() && find(&bytes, b"content.xml").is_some() {
-            return Ok("uof");
-        }
-        for (token, ext) in [
-            ("word/", "docx"),
-            ("xl/", "xlsx"),
-            ("ppt/", "pptx"),
-            ("OFD.xml", "ofd"),
-        ] {
-            if find(&bytes, token.as_bytes()).is_some() {
-                return Ok(ext);
-            }
-        }
+            &tail[..]
+        } else {
+            &[]
+        };
+        return Ok(formats::backup_zip_hint(&bytes, end));
     } else if bytes.starts_with(office::MAGIC) {
         let shift = u16le(&bytes, 30);
         if matches!(shift, 9 | 12) && size >= 52 {

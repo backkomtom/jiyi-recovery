@@ -775,3 +775,42 @@ fn targeted_deep_scan_uses_structural_bounds_for_new_types() {
     assert_eq!(hits[1]["ext"], "pal");
     assert_eq!(hits[1]["size"], pal.len());
 }
+
+#[test]
+fn deep_scan_follows_pdf_revisions_without_absorbing_neighbors() {
+    let d = Case::new();
+    let body = "%PDF-1.7\n1 0 obj\n<</Type/Catalog>>\nendobj\n2 0 obj\n<</Length 6>>\nstream\n%%EOF\nendstream\nendobj\n";
+    let offset = body.len();
+    let first = format!("{body}xref\n0 1\n0000000000 65535 f \ntrailer\n<</Size 3 /Root 1 0 R>>\nstartxref\n{offset}\n%%EOF\r\n");
+    let second = format!("{first}3 0 obj\n({})\nendobj\n", "x".repeat(9000));
+    let updated = format!("{second}xref\n3 1\n{:010} 00000 n \ntrailer\n<</Size 4 /Prev {offset}>>\nstartxref\n{}\n%%EOF\n",first.len(),second.len());
+    let broken = updated.replace(&format!("/Prev {offset}"), "/Prev 0");
+    let mut image = b"%PDF-1.7\nplain text\n%%EOF\n{\\rtfake}".to_vec();
+    image.extend(updated.as_bytes());
+    image.extend(first.as_bytes());
+    image.extend(broken.as_bytes());
+    image.extend(b"{\\rtf1\\bin3 }}} abc}");
+    image.resize(32768, 0);
+    fs::write(d.file("docs.img"), image).unwrap();
+    let rows = d.call(
+        &["scan", "docs.img", "--mode", "deep", "--types", "pdf,rtf"],
+        true,
+    );
+    let sizes: Vec<_> = rows
+        .iter()
+        .map(|r| r["size"].as_u64().unwrap() as usize)
+        .collect();
+    assert_eq!(
+        sizes,
+        [
+            updated.len(),
+            first.len(),
+            first.len(),
+            br"{\rtf1\bin3 }}} abc}".len()
+        ]
+    );
+    assert_eq!(rows[0]["grade"], "B");
+    assert_eq!(rows[1]["grade"], "B");
+    assert_eq!(rows[2]["grade"], "C");
+    assert_eq!(rows[3]["grade"], "B");
+}

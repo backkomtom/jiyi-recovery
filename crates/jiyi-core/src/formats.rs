@@ -263,6 +263,60 @@ pub const GROUPS:[(&str,&str);12]=[
  ("邮件与日程","eml msg mbox pst ost vcf ics"),
  ("网页与代码","html htm xml json css js tsx py c cpp go rs java yaml yml sh log ini conf plist rss atom opml xbel tmx xliff ui qrc resx sb2 sb3 woff woff2 ttf otf")];
 
+const OFFICE_TYPES: &str = "wps et dps wpt ett dpt uot uos uop uof doc docx docm dot dotx dotm xls xlsx xlsm xlsb xlam xlt xltx xltm ppt pptx pptm ppam pps ppsx ppsm potx potm odt ods odp rtf pdf ofd csv txt";
+
+/// WPS 只读取文件首尾的短窗口。完整小包复用深扫识别，较大文件只采信
+/// ZIP 文件头中的完整部件名，避免把正文中出现的 word/ 当作文档类型。
+pub fn backup_zip_hint(head: &[u8], tail: &[u8]) -> &'static str {
+    if tail.is_empty() {
+        if let Some(hit) = crate::carve::zip(head) {
+            return OFFICE_TYPES
+                .split_whitespace()
+                .find(|&ext| ext == hit.kind)
+                .unwrap_or("");
+        }
+    }
+    let mut main = None;
+    let mut manifest = false;
+    let mut content = false;
+    for data in [head, tail] {
+        for pos in memchr::memmem::find_iter(data, b"PK") {
+            let entry = &data[pos..];
+            let (base, length) = match entry.get(2..4) {
+                Some(b"\x03\x04") => (30, crate::u16le(entry, 26)),
+                Some(b"\x01\x02") => (46, crate::u16le(entry, 28)),
+                _ => continue,
+            };
+            let kind = match entry.get(base..base + length) {
+                Some(b"[Content_Types].xml") => {
+                    manifest = true;
+                    continue;
+                }
+                Some(b"content.xml") => {
+                    content = true;
+                    continue;
+                }
+                Some(b"word/document.xml") => "docx",
+                Some(b"xl/workbook.xml") => "xlsx",
+                Some(b"xl/workbook.bin") => "xlsb",
+                Some(b"ppt/presentation.xml") => "pptx",
+                Some(b"OFD.xml") => "ofd",
+                Some(b"uof.xml") => "uof",
+                _ => continue,
+            };
+            if main.replace(kind).is_some_and(|previous| previous != kind) {
+                return "";
+            }
+        }
+    }
+    match main {
+        Some("uof") if content => "uof",
+        Some("ofd") => "ofd",
+        Some(kind) if manifest && kind != "uof" => kind,
+        _ => "",
+    }
+}
+
 pub fn backup_name(name: &str, detected: &str) -> Option<String> {
     let lower = name.to_ascii_lowercase();
     let mut stem = name;
@@ -272,13 +326,17 @@ pub fn backup_name(name: &str, detected: &str) -> Option<String> {
             .split(['.', '_', '~', '(', '（', '[', ' ', '-'])
             .next()
             .unwrap_or("");
-        const OFFICE_TYPES: &str = "wps et dps wpt ett dpt uot uos uop uof doc docx docm dot dotx dotm xls xlsx xlsm xlsb xlt xltx xltm ppt pptx pptm pps ppsx ppsm potx potm odt ods odp rtf pdf ofd csv txt";
         if OFFICE_TYPES.split_whitespace().any(|s| s == kind) {
             stem = &name[..i];
             ext = kind;
         }
     }
+    // A partial ZIP hint gives a family, not a template or slideshow subtype.
+    let preserve_subtype = matches!(detected, "docx" | "xlsx" | "pptx")
+        && crate::assessment::family(ext) == detected
+        && !matches!(ext, "doc" | "xls" | "ppt");
     if !detected.is_empty()
+        && !preserve_subtype
         && (ext.is_empty()
             || detected != "ole"
                 && !matches!(

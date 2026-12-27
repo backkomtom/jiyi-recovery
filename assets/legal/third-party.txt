@@ -4,11 +4,11 @@
 一、原创代码、设计与文档
 Required Notice: Copyright 2026 backkomtom (https://github.com/backkomtom)
 项目地址 https://github.com/backkomtom/jiyi-recovery
-**本项目原创代码、界面设计、图标和文档采用 PolyForm Noncommercial License 1.0.0。
-本软件属于源码可见（source-available）软件，并非 OSI 认可的开源许可证；许可仅允许许可原文
-规定的非商业用途，商业使用不在许可范围内，需另行取得维护者的书面授权。**
+**维护者有权授权的原创代码、界面设计、图标和文档按 PolyForm Noncommercial License 1.0.0 的条件提供。
+本软件源码公开（source-available），采用的非商业许可未获 OSI 认可。
+超出许可范围的商业使用须事先取得相应权利人的书面授权。**
 分发副本时，请附上许可原文或官方链接，并保留 Required Notice 行。详见随包的 LICENSE 与 NOTICE。
-商业授权咨询可通过 https://github.com/backkomtom/jiyi-recovery/issues 联系维护者。
+商业授权咨询请发至 ibackkomtom@outlook.com。维护者仅可授权其享有相应权利的原创部分。
 https://polyformproject.org/licenses/noncommercial/1.0.0
 第三方软件、字体、图标及单独声明的元数据按各自条款授权。
 打包元数据文件 packaging/debian/jiyi-recovery.metainfo.xml 依 AppStream 规范单独标注为 CC0-1.0。

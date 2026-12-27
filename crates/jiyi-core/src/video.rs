@@ -1,10 +1,14 @@
-//! Non-fragmented ISO BMFF with a single mdat. Use the sample table as
+//! Use ISO BMFF sample tables and fragment indexes as
 //! independent evidence for sector displacement, then recheck every NAL.
 use super::*;
 use fragments::{Join, BLOCK};
 
 pub const WINDOW: usize = 128 * MIB;
-const MAX_GAP: usize = 16 * MIB;
+mod avi;
+mod fragmented;
+
+const MAX_GAP: usize = 32 * MIB;
+const MAX_RUNS: usize = 64;
 const MAX_SAMPLES: usize = 1_000_000;
 
 struct Atom<'a> {
@@ -49,10 +53,11 @@ fn table<'a>(bytes: &'a [u8], name: &[u8], width: usize) -> Option<&'a [u8]> {
 struct Track {
     samples: Vec<(usize, usize)>,
     hevc: bool,
+    prefix: usize,
 }
 
 impl Track {
-    fn parse(mut moov: &[u8], start: usize, end: usize) -> Option<Self> {
+    fn description(mut moov: &[u8]) -> Option<(Self, &[u8], &[u8])> {
         let mut video = None;
         for _ in 0..4096 {
             if moov.is_empty() {
@@ -68,28 +73,46 @@ impl Track {
                 if video.is_some() {
                     return None;
                 }
-                video = Some(child(child(media, b"minf")?, b"stbl")?);
+                video = Some((next.data, child(child(media, b"minf")?, b"stbl")?));
             }
         }
         if !moov.is_empty() {
             return None;
         }
-        let stbl = video?;
+        let (trak, stbl) = video?;
         let descriptions = child(stbl, b"stsd")?;
         if be(descriptions, 4) != 1 {
             return None;
         }
         let codec = atom(descriptions.get(8..)?)?;
         let extra = codec.data.get(78..)?;
-        let hevc = match codec.name {
-            b"avc1" | b"avc3" if child(extra, b"avcC")?.get(4)? & 3 == 3 => false,
-            b"hvc1" | b"hev1" if child(extra, b"hvcC")?.get(21)? & 3 == 3 => true,
+        let (hevc, config) = match codec.name {
+            b"avc1" | b"avc3" => (false, *child(extra, b"avcC")?.get(4)?),
+            b"hvc1" | b"hev1" => (true, *child(extra, b"hvcC")?.get(21)?),
             _ => return None,
         };
+        let prefix = usize::from(config & 3) + 1;
+        if prefix == 3 {
+            return None;
+        }
+        Some((
+            Self {
+                samples: Vec::new(),
+                hevc,
+                prefix,
+            },
+            trak,
+            stbl,
+        ))
+    }
+
+    fn parse(moov: &[u8], start: usize, end: usize) -> Option<Self> {
+        let (mut track, _, stbl) = Self::description(moov)?;
         let sizes = child(stbl, b"stsz")?;
         let count = be(sizes, 8);
-        if !(3..=MAX_SAMPLES).contains(&count) || be(sizes, 4) != 0 || sizes.len() != 12 + count * 4
-        {
+        let fixed = be(sizes, 4);
+        let entries = if fixed == 0 { count } else { 0 };
+        if !(3..=MAX_SAMPLES).contains(&count) || sizes.len() != 12 + entries * 4 {
             return None;
         }
         let times = table(stbl, b"stts", 8)?;
@@ -112,7 +135,6 @@ impl Track {
         };
         let mut samples = Vec::with_capacity(count);
         let mut map = 0;
-        let mut previous = start;
         for (i, chunk) in offsets.chunks_exact(width).enumerate() {
             if map + 12 < mapping.len() && be(mapping, map + 12) == i + 1 {
                 map += 12;
@@ -126,41 +148,60 @@ impl Track {
             } else {
                 (be(chunk, 0) << 32) | be(chunk, 4)
             };
-            if off < previous || off >= end {
+            if off < start || off >= end {
                 return None;
             }
             for _ in 0..n {
-                let len = be(sizes, 12 + 4 * samples.len());
-                if len < 6 || len > end - off {
+                let len = if fixed == 0 {
+                    be(sizes, 12 + 4 * samples.len())
+                } else {
+                    fixed
+                };
+                if len < track.prefix + 2 || len > end - off {
                     return None;
                 }
                 samples.push((off, len));
                 off += len;
             }
-            previous = off;
         }
-        (map + 12 == mapping.len() && samples.len() == count).then_some(Self { samples, hevc })
+        // Chunk offsets are listed in decode order. Search in file order
+        // without changing the actual index or allowing overlapping samples.
+        if map + 12 != mapping.len() || samples.len() != count {
+            return None;
+        }
+        samples.sort_unstable_by_key(|s| s.0);
+        if samples
+            .windows(2)
+            .any(|pair| pair[0].0 + pair[0].1 > pair[1].0)
+        {
+            return None;
+        }
+        track.samples = samples;
+        Some(track)
     }
 
     fn header(&self, bytes: &[u8], remaining: usize) -> Option<(usize, bool, bool)> {
-        let n = be(bytes, 0);
-        if n < 2 || n + 4 > remaining || bytes.get(4)? & 128 != 0 {
+        let (length, payload) = bytes.split_at_checked(self.prefix)?;
+        let n = length
+            .iter()
+            .fold(0usize, |value, &b| (value << 8) | usize::from(b));
+        if n < 2 || n + self.prefix > remaining || payload.first()? & 128 != 0 {
             return None;
         }
         let (picture, key) = if self.hevc {
-            let kind = (bytes[4] >> 1) & 63;
-            if kind > 40 || bytes.get(5)? & 7 == 0 {
+            let kind = (payload[0] >> 1) & 63;
+            if kind > 40 || payload.get(1)? & 7 == 0 {
                 return None;
             }
             (kind <= 31, (16..=21).contains(&kind))
         } else {
-            let kind = bytes[4] & 31;
+            let kind = payload[0] & 31;
             if !(1..=12).contains(&kind) {
                 return None;
             }
             (kind <= 5, kind == 5)
         };
-        Some((n + 4, picture, key))
+        Some((n + self.prefix, picture, key))
     }
 
     fn valid(&self, data: &[u8]) -> bool {
@@ -185,58 +226,225 @@ impl Track {
         key_frame
     }
 
-    fn locate(
+    // Each test is local to one physical block. A continuation may be in a
+    // different run, so only inspect headers that fit entirely in this block.
+    fn matches_block(
+        &self,
+        data: &[u8],
+        samples: &[(usize, usize)],
+        prior_picture: bool,
+        budget: &mut usize,
+    ) -> bool {
+        for &(pos, len) in samples {
+            let mut offset = pos % BLOCK;
+            let end = offset + len;
+            let mut picture = prior_picture;
+            while offset < end && offset + self.prefix + 2 <= data.len() {
+                *budget = budget.saturating_sub(32);
+                if *budget == 0 {
+                    return false;
+                }
+                let Some((n, frame, _)) = self.header(&data[offset..], end - offset) else {
+                    return false;
+                };
+                picture |= frame;
+                offset += n;
+            }
+            if end <= data.len() && (offset != end || !picture) {
+                return false;
+            }
+        }
+        true
+    }
+
+    // Large samples can span several blocks. A length read at a confirmed
+    // position gives the exact logical address of the next NAL, even when no
+    // new sample starts there. Never infer a boundary inside a NAL payload.
+    fn continuations(
         &self,
         bytes: &[u8],
-        size: usize,
-        final_gap: Option<usize>,
+        shifts: &mut [Option<usize>],
+        max_gap: usize,
         budget: &mut usize,
-    ) -> Option<Vec<(usize, usize)>> {
-        let max_gap = final_gap
-            .unwrap_or(MAX_GAP)
-            .min(bytes.len().checked_sub(size)?);
-        let mut shifts = vec![None; size.div_ceil(BLOCK)];
-        shifts[0] = Some(0);
-        if let Some(last) = final_gap {
-            *shifts.last_mut()? = Some(last);
+    ) -> Option<()> {
+        let mut upper = vec![max_gap; shifts.len()];
+        let mut next = max_gap;
+        for (bound, shift) in upper.iter_mut().zip(shifts.iter()).rev() {
+            next = shift.unwrap_or(next);
+            *bound = next;
         }
-        let mut previous = 0;
-        for &(pos, len) in &self.samples {
-            if pos % BLOCK > BLOCK - 6 {
+        let header = self.prefix + 2;
+        for &(start, len) in &self.samples {
+            let end = start + len;
+            let first = start / BLOCK;
+            let last = (end - 1) / BLOCK;
+            if first == last || !shifts[first..=last].contains(&None) {
                 continue;
             }
-            let slot = &mut shifts[pos / BLOCK];
-            if slot.is_some() {
+            let Some(mut gap) = shifts[first] else {
                 continue;
-            }
-            if self
-                .header(&bytes[pos + previous..], len)
-                .is_some_and(|(n, _, _)| n == len)
-            {
-                *slot = Some(previous);
-                continue;
-            }
-            let mut matched = None;
-            for gap in (previous..=max_gap).step_by(BLOCK) {
+            };
+            let mut pos = start;
+            let mut picture = false;
+            while pos < end && pos % BLOCK + header <= BLOCK {
+                let block = pos / BLOCK;
+                if let Some(known) = shifts[block] {
+                    gap = known;
+                } else {
+                    let from = block * BLOCK;
+                    let to = (from + BLOCK).min(end);
+                    let mut found = None;
+                    for skip in (gap..=upper[block]).step_by(BLOCK) {
+                        if self.matches_block(
+                            &bytes[from + skip..to + skip],
+                            &[(pos, end - pos)],
+                            picture,
+                            budget,
+                        ) && found.replace(skip).is_some()
+                        {
+                            return None;
+                        }
+                        if *budget == 0 {
+                            return None;
+                        }
+                    }
+                    gap = found?;
+                    shifts[block] = Some(gap);
+                }
                 *budget = budget.saturating_sub(32);
                 if *budget == 0 {
                     return None;
                 }
-                if self.header(&bytes[pos + gap..], len).is_none() {
-                    continue;
-                }
-                if matched.is_some() {
-                    matched = None;
-                    break;
-                }
-                matched = Some(gap);
+                let (length, frame, _) = self.header(&bytes[pos + gap..], end - pos)?;
+                picture |= frame;
+                pos += length;
             }
-            if let Some(gap) = matched {
+        }
+        Some(())
+    }
+
+    fn locate(&self, bytes: &[u8], plan: &Plan, budget: &mut usize) -> Option<Vec<(usize, usize)>> {
+        let mut shifts = plan.match_headers(
+            bytes,
+            &self.samples,
+            self.prefix + 2,
+            budget,
+            |block, samples, budget| self.matches_block(block, samples, false, budget),
+        )?;
+        if shifts.contains(&None) {
+            self.continuations(bytes, &mut shifts, plan.max_gap(bytes)?, budget)?;
+        }
+        plan.ranges(&shifts)
+    }
+}
+
+// Known, contiguous metadata spans: logical start, exclusive end, displacement.
+struct Plan {
+    size: usize,
+    fixed: Vec<(usize, usize, usize)>,
+}
+
+impl Plan {
+    fn tail_gap(&self) -> Option<usize> {
+        self.fixed
+            .last()
+            .filter(|&&(_, end, _)| end == self.size)
+            .map(|&(_, _, gap)| gap)
+    }
+
+    fn max_gap(&self, bytes: &[u8]) -> Option<usize> {
+        Some(
+            self.tail_gap()
+                .unwrap_or(MAX_GAP)
+                .min(bytes.len().checked_sub(self.size)?),
+        )
+    }
+
+    fn match_headers(
+        &self,
+        bytes: &[u8],
+        entries: &[(usize, usize)],
+        header: usize,
+        budget: &mut usize,
+        matches: impl Fn(&[u8], &[(usize, usize)], &mut usize) -> bool,
+    ) -> Option<Vec<Option<usize>>> {
+        let size = self.size;
+        let max_gap = self.max_gap(bytes)?;
+        let mut shifts = vec![None; size.div_ceil(BLOCK)];
+        for &(start, end, gap) in &self.fixed {
+            if gap > max_gap || start >= end || end > size {
+                return None;
+            }
+            let slots = &mut shifts[start / BLOCK..end.div_ceil(BLOCK)];
+            if slots.iter().flatten().any(|&old| old != gap) {
+                return None;
+            }
+            slots.fill(Some(gap));
+        }
+        let mut anchors = Vec::new();
+        let mut remaining = entries;
+        let mut previous = 0;
+        let mut fixed = self.fixed.iter().peekable();
+        while let Some(&(pos, _)) = remaining.first() {
+            let block = pos / BLOCK;
+            let start = block * BLOCK;
+            let n = remaining.partition_point(|&(p, _)| p / BLOCK == block);
+            let (samples, rest) = remaining.split_at(n);
+            remaining = rest;
+            while fixed.peek().is_some_and(|&&(_, end, _)| end <= start) {
+                let &(_, _, gap) = fixed.next()?;
+                if gap < previous {
+                    return None;
+                }
                 previous = gap;
             }
-            *slot = matched;
+            if let Some(known) = shifts[block] {
+                if known < previous {
+                    return None;
+                }
+                previous = known;
+                continue;
+            }
+            if pos % BLOCK + header > BLOCK {
+                continue;
+            }
+            let end = (start + BLOCK).min(size);
+            let ceiling = fixed.peek().map_or(max_gap, |&&(_, _, gap)| gap);
+            let mut gap = previous;
+            while gap <= ceiling && !matches(&bytes[start + gap..end + gap], samples, budget) {
+                if *budget == 0 {
+                    return None;
+                }
+                gap += BLOCK;
+            }
+            if gap > ceiling {
+                return None;
+            }
+            previous = gap;
+            shifts[block] = Some(gap);
+            anchors.push((block, samples, ceiling));
         }
-        // A run with no observable sample start is safe to bridge only if the
+        // Forward greedy matching gives the earliest possible monotone path.
+        // Work backwards to exclude later matches, including a convincing
+        // duplicate at the old position. Never choose between two paths.
+        let mut upper = max_gap / BLOCK * BLOCK;
+        for (block, samples, ceiling) in anchors.into_iter().rev() {
+            upper = upper.min(ceiling);
+            let gap = shifts[block]?;
+            let start = block * BLOCK;
+            let end = (start + BLOCK).min(size);
+            while upper > gap {
+                if matches(&bytes[start + upper..end + upper], samples, budget) || *budget == 0 {
+                    return None;
+                }
+                upper -= BLOCK;
+            }
+        }
+        Some(shifts)
+    }
+
+    fn ranges(&self, shifts: &[Option<usize>]) -> Option<Vec<(usize, usize)>> {
+        // A run with no observable header is safe to bridge only if the
         // displacement is identical on both sides. Never guess a split point.
         let mut ranges = Vec::new();
         let mut shift = 0;
@@ -245,7 +453,7 @@ impl Track {
         for (i, gap) in shifts.iter().enumerate() {
             let Some(gap) = *gap else { continue };
             if gap != shift {
-                if gap < shift || last_anchor + 1 != i || ranges.len() >= 15 {
+                if gap < shift || last_anchor + 1 != i || ranges.len() >= MAX_RUNS - 1 {
                     return None;
                 }
                 ranges.push((start + shift, i * BLOCK - start));
@@ -257,29 +465,44 @@ impl Track {
         if shift == 0 || last_anchor + 1 != shifts.len() {
             return None;
         }
-        ranges.push((start + shift, size - start));
+        ranges.push((start + shift, self.size - start));
         Some(ranges)
     }
 }
 
-struct Movie<'a> {
+struct Movie {
     track: Track,
-    extension: &'a str,
-    size: usize,
-    final_gap: Option<usize>,
+    extension: &'static str,
+    plan: Plan,
 }
 
-fn layout(bytes: &[u8]) -> Option<Movie<'_>> {
+fn extension(brand: &[u8]) -> Option<&'static str> {
+    Some(match brand {
+        b"qt  " => "mov",
+        b"M4V " => "m4v",
+        b"3gp4" | b"3gp5" | b"3gp6" | b"3gp7" => "3gp",
+        b"3g2a" | b"3g2b" => "3g2",
+        b"F4V " => "f4v",
+        b"isom" | b"iso2" | b"iso3" | b"iso4" | b"iso5" | b"iso6" | b"iso7" | b"iso8" | b"mp41"
+        | b"mp42" | b"dash" | b"msdh" | b"cmfc" | b"avc1" | b"hvc1" | b"hev1" => "mp4",
+        _ => return None,
+    })
+}
+
+pub fn supported_header(block: &[u8]) -> bool {
+    if block.starts_with(b"RIFF") {
+        return block.get(8..12) == Some(b"AVI ");
+    }
+    let offset = if be(block, 0) == 1 { 16 } else { 8 };
+    block.get(4..8) == Some(b"ftyp") && block.get(offset..offset + 4).and_then(extension).is_some()
+}
+
+fn layout(bytes: &[u8]) -> Option<Movie> {
     let first = atom(bytes)?;
     if first.name != b"ftyp" {
         return None;
     }
-    let extension = match first.data.get(..4)? {
-        b"qt  " => "mov",
-        b"M4V " => "m4v",
-        b"isom" | b"iso2" | b"mp41" | b"mp42" | b"avc1" | b"iso6" => "mp4",
-        _ => return None,
-    };
+    let extension = extension(first.data.get(..4)?)?;
     let mut index = None;
     let mut pos = first.length;
     for _ in 0..64 {
@@ -288,30 +511,65 @@ fn layout(bytes: &[u8]) -> Option<Movie<'_>> {
         match next.name {
             b"free" | b"wide" | b"skip" => (),
             b"moov" if index.is_none() => index = Some(next.data),
+            b"moof" => return fragmented::parse(bytes, index?, extension, pos - next.length),
             b"mdat" => {
                 let start = pos - next.data.len();
-                if let Some(moov) = index {
-                    let track = Track::parse(moov, start, pos)?;
-                    return Some(Movie {
-                        track,
-                        extension,
-                        size: pos,
-                        final_gap: None,
-                    });
-                }
-                for gap in (0..=MAX_GAP).step_by(BLOCK) {
-                    let tail = bytes.get(pos + gap..)?;
-                    if tail.get(4..8)? != b"moov" {
-                        continue;
+                let mut fixed = vec![(0, start, 0)];
+                let mut gap = 0;
+                let mut payloads = vec![(start, pos)];
+                let mut attempts = 16usize;
+                let mut front_track = match index {
+                    Some(moov) => Some(Track::parse(moov, start, bytes.len())?),
+                    None => None,
+                };
+                // Each additional mdat must have an intact header and each
+                // indexed sample must fit wholly in one of the payloads.
+                for _ in 0..256 {
+                    if let Some(track) = &front_track {
+                        let &(last, n) = track.samples.last()?;
+                        if last + n <= pos {
+                            return classic(
+                                front_track.take()?,
+                                extension,
+                                Plan { size: pos, fixed },
+                                &payloads,
+                            );
+                        }
                     }
-                    let moov = atom(tail)?;
-                    let track = Track::parse(moov.data, start, pos)?;
-                    return Some(Movie {
-                        track,
-                        extension,
-                        size: pos + moov.length,
-                        final_gap: Some(gap),
-                    });
+                    loop {
+                        if gap > MAX_GAP {
+                            return None;
+                        }
+                        let tail = bytes.get(pos + gap..)?;
+                        match tail.get(4..8)? {
+                            b"moov" if index.is_none() => {
+                                attempts = attempts.checked_sub(1)?;
+                                if let Some(moov) = atom(tail) {
+                                    if let Some(track) = Track::parse(moov.data, start, pos) {
+                                        let size = pos + moov.length;
+                                        fixed.push((pos, size, gap));
+                                        return classic(
+                                            track,
+                                            extension,
+                                            Plan { size, fixed },
+                                            &payloads,
+                                        );
+                                    }
+                                }
+                            }
+                            b"mdat" => {
+                                if let Some(mdat) = atom(tail) {
+                                    let payload = pos + mdat.length - mdat.data.len();
+                                    fixed.push((pos, payload, gap));
+                                    pos += mdat.length;
+                                    payloads.push((payload, pos));
+                                    break;
+                                }
+                            }
+                            _ => (),
+                        }
+                        gap += BLOCK;
+                    }
                 }
                 return None;
             }
@@ -321,27 +579,63 @@ fn layout(bytes: &[u8]) -> Option<Movie<'_>> {
     None
 }
 
-pub fn check(bytes: &[u8]) -> Option<bool> {
-    let movie = layout(bytes)?;
-    Some(movie.final_gap.unwrap_or(0) == 0 && movie.track.valid(bytes))
+fn classic(
+    track: Track,
+    extension: &'static str,
+    plan: Plan,
+    payloads: &[(usize, usize)],
+) -> Option<Movie> {
+    let mut rest = track.samples.as_slice();
+    for &(start, end) in payloads {
+        let n = rest.partition_point(|&(pos, _)| pos < end);
+        if n == 0 || rest[0].0 < start || rest[n - 1].0 + rest[n - 1].1 > end {
+            return None;
+        }
+        rest = &rest[n..];
+    }
+    rest.is_empty().then_some(Movie {
+        track,
+        extension,
+        plan,
+    })
 }
 
-pub fn recover(data: &[u8], budget: &mut usize) -> Option<Join> {
-    let movie = layout(data)?;
-    if movie.final_gap == Some(0) || (movie.final_gap.is_none() && movie.track.valid(data)) {
-        return None;
-    }
-    let ranges = movie
-        .track
-        .locate(data, movie.size, movie.final_gap, budget)?;
-    *budget = budget.saturating_sub(movie.size);
+fn assemble(
+    data: &[u8],
+    size: usize,
+    ranges: &[(usize, usize)],
+    budget: &mut usize,
+) -> Option<Vec<u8>> {
+    *budget = budget.saturating_sub(size);
     if *budget == 0 {
         return None;
     }
-    let mut joined = Vec::with_capacity(movie.size);
-    for &(pos, n) in &ranges {
-        joined.extend_from_slice(&data[pos..pos + n]);
+    let mut joined = Vec::with_capacity(size);
+    for &(pos, n) in ranges {
+        joined.extend_from_slice(data.get(pos..pos + n)?);
     }
+    Some(joined)
+}
+
+pub fn check(bytes: &[u8]) -> Option<bool> {
+    let movie = layout(bytes)?;
+    Some(movie.plan.fixed.iter().all(|&(_, _, gap)| gap == 0) && movie.track.valid(bytes))
+}
+
+pub fn recover(data: &[u8], budget: &mut usize) -> Option<Join> {
+    if data.starts_with(b"RIFF") {
+        return avi::recover(data, budget);
+    }
+    let movie = layout(data)?;
+    if movie.plan.tail_gap() == Some(0)
+        || (movie.plan.tail_gap().is_none()
+            && movie.plan.fixed.iter().all(|&(_, _, gap)| gap == 0)
+            && movie.track.valid(data))
+    {
+        return None;
+    }
+    let ranges = movie.track.locate(data, &movie.plan, budget)?;
+    let joined = assemble(data, movie.plan.size, &ranges, budget)?;
     if check(&joined) != Some(true) {
         return None;
     }
@@ -352,3 +646,6 @@ pub fn recover(data: &[u8], budget: &mut usize) -> Option<Join> {
         grade: "C",
     })
 }
+
+#[cfg(test)]
+mod tests;

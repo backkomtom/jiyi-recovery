@@ -37,6 +37,16 @@ Linux 的设备列表优先读取 `lsblk` 的 JSON。旧版本不支持扇区或
 | 深扫与片段 | `formats.rs` 管理格式及扫描范围，`carve.rs` 和 `carve/` 实现特征识别和结构校验。`fragments.rs`、`joins.rs`、`video.rs` 处理 ZIP、Office 和视频片段。`catalog.rs` 关联目录与候选。 |
 | 文件和介质检查 | `office.rs` 解析 CFB 内部流，`preview.rs`、`assessment.rs` 生成预览和结构判断。`backups.rs` 枚举 WPS 备份，`insights.rs` 整理 SMART 和读错分布。`imaging.rs`、`rescue.rs` 执行镜像、重试与回读。 |
 
+### 视频碎片的证据和限制
+
+`video.rs` 在 128 MiB 窗口内以 4096 字节为步长搜索，使用容器索引和块内可见的标记推算位移。先正向查找最早可行位置，再反向检查是否有其他位置同样满足条件。同一位移的两端可以跨过缺少标记的块。位移发生变化时，两侧必须有相邻的定位证据。物理区间按地址递增，最多 64 段，累计间隙最多 32 MiB。
+
+- 普通 ISO BMFF 依赖完整 `moov` 和单条 AVC 或 HEVC 视频轨。支持多个 `mdat`，每个数据块都要包含完整视频样本。按文件内位置核对样本，保留索引中的解码顺序。长度字段支持 1、2 和 4 字节。样本跨块时，可用前一个 NAL 的长度推算下一个 NAL 的位置。
+- `video/fragmented.rs` 处理包含初始 `moov/mvex`、连续 `moof/mdat` 对和末尾 `mfra` 的分片 MP4。要求每个轨道片段有一个 `trun`，媒体区间完整覆盖，解码时间和片段编号连续，视频轨的 `tfra` 条目与片段位置逐一对应。索引缺失、独立媒体分段和多视频轨暂不支持重组。
+- `video/avi.rs` 处理单个 `movi` 列表和尾部 `idx1` 的传统 AVI。逐项核对音视频块的标识、位置和长度。未覆盖 OpenDML 多段 AVI。
+
+这些检查无法确认所有压缩帧的有效性。重组结果统一为 C 级，用户需播放核对。扫描不会生成缺失的索引或帧内容。
+
 ## 扫描、实时结果和会话
 
 [scan.rs](../crates/jiyi-app/src/scan.rs) 中的 `Session` 持有 `Source`、候选索引 `Index` 和各模式的断点 `Point`。`Hit` 记录名称、历史名称、恢复依据、区段 `ranges` 和可选的 `encoded` 解码计划。压缩候选的预览、关联散列和恢复都按解码后的逻辑内容处理。`scenarios.rs` 将八类恢复场景映射到扫描选项，再按实际来源能力限制可选模式。
@@ -154,7 +164,7 @@ Linux 通过 `SO_PASSCRED` 接收发送者凭据，接受同一用户发来的�
 
 | 操作 | 保存行为 |
 | --- | --- |
-| 桌面同意协议 | 默认本次有效。安装版勾选“在本机记住同意”后写入 `consent.json`。复用记录时核对标识 `org.jiyi.recovery.consent`、条款版本 `2`、协议与隐私政策合并正文的 SHA-256 及非空同意时间。保存失败时本次同意仍有效。 |
+| 桌面同意协议 | 默认本次有效。安装版勾选“在本机记住同意”后写入 `consent.json`。复用记录时核对标识 `org.jiyi.recovery.consent`、[条款版本](../crates/jiyi-app/src/lib.rs) `3`、协议与隐私政策合并正文的 SHA-256 及非空同意时间。保存失败时本次同意仍有效。 |
 | 命令行 | 常规操作使用 `jiyi-recover --agree 命令` 表示本次同意。安装模式显式执行 `jiyi-recover accept-license --agree` 可保存与桌面共享的同意记录。桌面启动时有有效记录可跳过协议和指引。Live 模式逐次确认。 |
 | 版本更新 | 安装版在设置中勾选并保存后才启用自动检查。`updates.json` 只接受 `{"schema":1,"automatic":true}`。关闭并保存会删除该文件。Live 模式暂停更新。 |
 | 清除本地设置 | 安装版确认后依次删除 `updates.json` 和 `consent.json`。文件缺失时继续，遇到其他删除错误时提示并保留窗口，清理成功后退出。 |

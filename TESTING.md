@@ -1,6 +1,6 @@
 # 辑佚数据恢复测试指南
 
-本指南适用于 `0.1.5`。从仓库根目录执行 Cargo 命令。自动化测试使用合成镜像、临时目录和离屏界面，可在 Linux 或 macOS 上运行。目标机验收需要相应架构的 Linux 环境。工具链、运行库和交叉编译步骤见[构建与发布](docs/BUILDING.md)。
+本指南适用于当前主分支。从仓库根目录执行 Cargo 命令。自动化测试使用合成镜像、临时目录和离屏界面，可在 Linux 或 macOS 上运行。目标机验收需要相应架构的 Linux 环境。工具链、运行库和交叉编译步骤见[构建与发布](docs/BUILDING.md)。
 
 ## 运行工作区测试
 
@@ -48,6 +48,23 @@ git diff --exit-code -- assets/legal/third-party-full.txt
 | [live.rs](crates/jiyi-cli/tests/live.rs) | 对照实时扫描和直接扫描的最终结果，检查搜索、分页、预览、暂停、继续和提前停止后的原名补找。 |
 | [interact.rs](crates/jiyi-ui/tests/interact.rs) 与 [encoded.rs](crates/jiyi-ui/tests/encoded.rs) | 用指针和键盘事件驱动来源选择、授权确认、预设、阵列、容器、扫描、预览、恢复和校验。另覆盖目录树、历史名称、WPS 版本、日志、指引、暂停与停止，以及按解码后内容计算候选摘要。 |
 | [xtask](xtask/tests/packaging.rs) | 合成 ELF 文件检查五种目标的 DEB 与便携包，拒绝错架构、错字节序和错 ABI。用替代的 `uname` 和 `od` 检查启动器选路与参数转发。工具内部另测归档、摘要和 glibc 动态符号识别。 |
+
+## 视频重组和文档检索回归
+
+以下用例已纳入工作区测试，使用合成数据，在本机复现时可单独运行。
+
+```sh
+cargo test --locked -p jiyi-core video::tests
+cargo test --locked -p jiyi-core carve::documents::tests
+cargo test --locked -p jiyi-core office_main_part
+cargo test --locked -p jiyi-cli --test desktop deep_scan_follows_pdf
+cargo test --locked -p jiyi-app search_terms
+```
+
+- 视频用例构造 AVC 和 HEVC 样本表，覆盖前置和后置索引、固定和可变样本大小、1、2 和 4 字节 NAL 长度、双空洞、帧内边界及伪索引。按返回区间拼出的字节须与原件完全一致。重复块导致多解、无法定位断点、索引截断或工作预算耗尽时应放弃重组。
+- 多 `mdat` 用例检查解码顺序与文件内偏移顺序不同的情况。分片 MP4 测试依次修改片段序号、解码时间、媒体偏移和尾索引，任一检查失败都应放弃重组。传统 AVI 用例跨 18 个空洞，并验证篡改 `idx1` 流标识后拒绝拼接。
+- 文档用例覆盖 PDF 交叉引用表与流、流内结束标记、跨读取窗口的增量保存、错误修订链、相邻文件、RTF 二进制段、Office 主部件冲突和 WPS 备份误判。检索用例核对全半角、曾用名、多关键词及补找原名后的缓存刷新。
+- 实机补充验收可用自行拍摄的短视频副本，分别在两个 4096 字节对齐位置插入整块填充，保存为测试镜像。执行深扫并保存会话，再执行 `jiyi-recover scan 测试.img --resume 初扫.jiyi --fragments -s 重组.jiyi`。若得到重组候选，导出后用 `cmp` 比较原件并完整播放。视频重组保留正向物理区间，读取窗口为 128 MiB，累计间隙最多 32 MiB，最多 64 段。
 
 ## 离屏界面与动效
 

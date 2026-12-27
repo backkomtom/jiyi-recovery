@@ -260,6 +260,7 @@ fn movie(data: &[u8], exported: bool) -> Verdict {
     let mut rest = data;
     let mut index = false;
     let mut payload = false;
+    let mut fragmented = false;
     for _ in 0..65536 {
         if rest.len() < 8 {
             break;
@@ -275,6 +276,7 @@ fn movie(data: &[u8], exported: bool) -> Verdict {
         if length > header {
             index |= &rest[4..8] == b"moov";
             payload |= &rest[4..8] == b"mdat";
+            fragmented |= &rest[4..8] == b"moof";
         }
         rest = &rest[length..];
     }
@@ -287,6 +289,10 @@ fn movie(data: &[u8], exported: bool) -> Verdict {
             Some(false) => (
                 "review",
                 "视频样本与索引不符，可能有碎片或覆盖，请尝试查找碎片与视频",
+            ),
+            None if fragmented => (
+                "limited",
+                "分片索引或轨道未能完整核对，请检查片段顺序和总时长",
             ),
             None if exported => ("ok", "检测到媒体索引和数据块，外层边界吻合，样本需播放核对"),
             None => ("limited", "媒体索引和容器边界通过，音视频帧待核对"),
@@ -329,15 +335,10 @@ pub(super) fn assess(data: &[u8], ext: &str) -> Verdict {
         "jpg" | "jpeg" if data.starts_with(b"\xff\xd8\xff") && data.ends_with(b"\xff\xd9") => {
             ("limited", "JPEG 首尾通过，图像内容待核对")
         }
-        "pdf"
-            if data.starts_with(b"%PDF-")
-                && find(&data[data.len().saturating_sub(2048)..], b"%%EOF").is_some() =>
-        {
-            ("limited", "PDF 首尾通过，页面内容待核对")
-        }
+        "pdf" => carve::pdf_status(data),
         "wps" | "wpt" | "et" | "ett" | "dps" | "dpt" => ("limited", "请在 WPS 中核对专有格式"),
-        "pdf" | "jpg" | "jpeg" | "doc" | "xls" | "ppt" | "docx" | "xlsx" | "pptx" | "docm"
-        | "xlsm" | "pptm" | "uot" | "uos" | "uop" | "uof" => BROKEN,
+        "jpg" | "jpeg" | "doc" | "xls" | "ppt" | "docx" | "xlsx" | "pptx" | "docm" | "xlsm"
+        | "pptm" | "uot" | "uos" | "uop" | "uof" => BROKEN,
         _ if data.iter().all(|&v| v == 0) => ("review", "候选内容全为零，可能已清除"),
         _ => ("unchecked", "已读取候选，暂不支持该格式的结构检查"),
     }

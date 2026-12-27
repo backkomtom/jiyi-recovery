@@ -162,7 +162,7 @@ pub fn scan(src: &Source, mut pos: usize) -> Result<()> {
         let part = src.read_data(pos, length)?;
         for (i, block) in part.chunks(BLOCK).enumerate() {
             let image = block.starts_with(PNG);
-            let movie = block.get(4..8) == Some(b"ftyp");
+            let movie = video::supported_header(block);
             if !image && !movie && !block.starts_with(b"PK\x03\x04") {
                 continue;
             }

@@ -27,16 +27,15 @@ pub fn normalize(h: &mut Hit, file: &dyn discover::Reader) -> Result<()> {
     let mut data = vec![0; 8192.min(len) as usize];
     file.read_exact_at(&mut data, offset)?;
     let detected = if data.starts_with(b"PK\x03\x04") {
-        [
-            ("word/", "docx"),
-            ("xl/", "xlsx"),
-            ("ppt/", "pptx"),
-            ("OFD.xml", "ofd"),
-            ("uof.xml", "uof"),
-        ]
-        .into_iter()
-        .find(|(s, _)| memchr::memmem::find(&data, s.as_bytes()).is_some())
-        .map_or("", |p| p.1)
+        let mut tail = [0; 8192];
+        let end = if len > data.len() as u64 {
+            let pos = offset.checked_add(len - 8192).ok_or("备份位置越界")?;
+            file.read_exact_at(&mut tail, pos)?;
+            &tail[..]
+        } else {
+            &[]
+        };
+        formats::backup_zip_hint(&data, end)
     } else if data.starts_with(b"%PDF-") {
         "pdf"
     } else if data.starts_with(&[208, 207, 17, 224, 161, 177, 26, 225]) {

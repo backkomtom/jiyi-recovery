@@ -145,10 +145,65 @@ pub struct Page {
     pub next_start: usize,
 }
 
+// Only fold the search view. The original spelling and bytes stay available
+// for display and export. Require all terms within one path or one reason.
+#[derive(Default, PartialEq)]
+pub struct SearchTerms(Vec<String>);
+
+fn fold(value: &str, out: &mut String) {
+    out.clear();
+    if value.is_ascii() {
+        out.push_str(value);
+        out.make_ascii_lowercase();
+        return;
+    }
+    let narrow = value.chars().map(|c| match c {
+        '！'..='～' => char::from_u32(c as u32 - 0xfee0).unwrap(),
+        _ => c,
+    });
+    if value.contains('Σ') {
+        // Greek final sigma depends on the surrounding characters.
+        out.extend(narrow);
+        *out = out.to_lowercase();
+    } else {
+        out.extend(narrow.flat_map(char::to_lowercase));
+    }
+}
+
+impl SearchTerms {
+    pub fn new(query: &str) -> Self {
+        let mut normalized = String::new();
+        fold(query, &mut normalized);
+        Self(normalized.split_whitespace().map(str::to_owned).collect())
+    }
+
+    pub fn matches(&self, hit: &Hit, reasons: bool, scratch: &mut String) -> bool {
+        let contains = |s: &str| self.0.iter().all(|term| s.contains(term));
+        let mut field = |s: &str| {
+            if contains(s) {
+                return true;
+            }
+            if !s
+                .chars()
+                .any(|c| c.is_uppercase() || ('！'..='～').contains(&c))
+            {
+                return false;
+            }
+            fold(s, scratch);
+            contains(scratch)
+        };
+        self.0.is_empty()
+            || field(&hit.name)
+            || field(&hit.ext)
+            || hit.alternates.iter().any(|s| field(s))
+            || reasons && field(&hit.why)
+    }
+}
+
 // 仅缓存上一次实时查询的行号。追加新行只检查增量，原名合并后重新匹配。
 #[derive(Default)]
 struct SearchCache {
-    needle: String,
+    needle: SearchTerms,
     include_present: bool,
     merge_revision: u64,
     scanned: usize,
@@ -165,9 +220,9 @@ impl SearchCache {
         count: usize,
         control: &Control,
     ) -> Result<Page> {
-        let needle = query.trim().to_lowercase();
+        let needle = SearchTerms::new(query);
         let total = index.rows.len();
-        let unfiltered = needle.is_empty() && (include_present || index.present_count == 0);
+        let unfiltered = needle.0.is_empty() && (include_present || index.present_count == 0);
         let (rows, matched) = if unfiltered {
             (collect_page(index.rows.iter(), start, count), total)
         } else {
@@ -184,26 +239,6 @@ impl SearchCache {
             }
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
             let mut folded = String::new();
-            let mut contains = |s: &str| {
-                if s.contains(&self.needle) {
-                    return true;
-                }
-                if s.is_ascii() {
-                    folded.clear();
-                    folded.push_str(s);
-                    folded.make_ascii_lowercase();
-                } else if s.contains('Σ') {
-                    // 词尾的希腊字母 sigma 需要上下文相关的大小写映射。
-                    return s.to_lowercase().contains(&self.needle);
-                } else {
-                    if !s.chars().any(char::is_uppercase) {
-                        return false;
-                    }
-                    folded.clear();
-                    folded.extend(s.chars().flat_map(char::to_lowercase));
-                }
-                folded.contains(&self.needle)
-            };
             for (i, h) in index.rows.iter().enumerate().skip(self.scanned) {
                 if i.is_multiple_of(4096) {
                     if control.stopping() {
@@ -213,12 +248,7 @@ impl SearchCache {
                         return Err("匹配范围较大，请缩小搜索范围或稍候重试。".into());
                     }
                 }
-                if (include_present || h.current != 1)
-                    && (self.needle.is_empty()
-                        || contains(&h.name)
-                        || contains(&h.ext)
-                        || h.alternates.iter().any(|n| contains(n))
-                        || contains(&h.why))
+                if (include_present || h.current != 1) && self.needle.matches(h, true, &mut folded)
                 {
                     self.matches.push(i as u32);
                 }
@@ -724,6 +754,37 @@ mod progress_tests {
         );
         assert_eq!(handle.snapshot().status, Status::Failed);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn search_terms_stay_within_one_name_and_refresh_after_merge() {
+        let mut index = Index::default();
+        index.rows.push(Hit {
+            name: "报告/２０２６年Q１预算.XLSX".into(),
+            alternates: vec!["旧稿/会议纪要.docx".into()],
+            why: "恢复依据".into(),
+            ..Hit::default()
+        });
+        let hit = &index.rows[0];
+        let mut scratch = String::new();
+        for query in ["预算 2026 ｑ1", "  DOCX　会议 ", "报告/２０２６年"] {
+            assert!(SearchTerms::new(query).matches(hit, false, &mut scratch));
+        }
+        for query in ["会议 预算", "预算 docx", "恢复依据"] {
+            assert!(!SearchTerms::new(query).matches(hit, false, &mut scratch));
+        }
+        let mut cache = SearchCache::default();
+        let control = control();
+        let mut count = |idx: &Index| {
+            cache
+                .page(idx, "会议 预算", true, 0, 10, &control)
+                .unwrap()
+                .matched
+        };
+        assert_eq!(count(&index), 0);
+        index.rows[0].alternates.push("会议/预算.xlsx".into());
+        index.merge_revision += 1;
+        assert_eq!(count(&index), 1);
     }
 
     #[test]

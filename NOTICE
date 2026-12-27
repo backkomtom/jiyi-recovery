@@ -4,8 +4,8 @@ https://github.com/backkomtom/jiyi-recovery
 
 PolyForm Noncommercial License 1.0.0
 https://polyformproject.org/licenses/noncommercial/1.0.0
-本软件为源码可见（source-available）软件，非 OSI 认可的开源许可证；许可仅允许许可原文规定的
-非商业用途，商业使用需另行取得维护者授权。
+本软件源码公开（source-available），采用的非商业许可未获 OSI 认可。超出许可范围的商业使用须
+事先取得相应权利人的书面授权。维护者仅可授权其享有相应权利的原创部分。
 
 第三方组件、字体、图标与元数据的版权和许可，见随包的 THIRD-PARTY-NOTICES.txt、
 THIRD-PARTY-LICENSES.txt 及其中列出的许可文本（源码树中为 assets/legal/third-party.txt

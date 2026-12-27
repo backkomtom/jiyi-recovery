@@ -17,6 +17,8 @@ fn hit(kind: &str, n: usize, why: &str) -> Option<Hit> {
     })
 }
 mod binary;
+mod documents;
+pub(super) use documents::pdf_status;
 mod extra;
 mod packages;
 mod structured;
@@ -437,12 +439,21 @@ fn media(src: &Probe, p: usize, max: usize) -> Option<Hit> {
     let mut i = 0;
     let mut video = false;
     let mut info = false;
+    let mut fragmented = false;
+    let mut indexed = false;
     let mut kind = "mp4";
     for _ in 0..4096 {
         if i + 16 > max {
             break;
         }
         let head = src.read(p + i, 16).ok()?;
+        let (header, size) = match be(&head, 0) {
+            1 => (16, (be(&head, 8) << 32) | be(&head, 12)),
+            n => (8, n),
+        };
+        if size < header || size > max - i {
+            break;
+        }
         match &head[4..8] {
             b"ftyp" => {
                 if i > 0 {
@@ -468,21 +479,24 @@ fn media(src: &Probe, p: usize, max: usize) -> Option<Hit> {
                     _ => "mp4",
                 }
             }
-            b"moov" | b"meta" => info = true,
-            b"mdat" => video = true,
-            b"free" | b"wide" | b"skip" | b"uuid" | b"moof" | b"mfra" | b"sidx" => {}
+            b"moov" | b"meta" if size > header => info = true,
+            b"mdat" if size > header => video = true,
+            b"moof" => fragmented = true,
+            b"mfra" => indexed = true,
+            b"free" | b"wide" | b"skip" | b"uuid" | b"sidx" => {}
             _ => break,
-        }
-        let mut size = be(&head, 0);
-        if size == 1 {
-            size = (be(&head, 8) << 32) | be(&head, 12)
-        }
-        if size < 8 || size > max - i {
-            break;
         }
         i += size;
     }
-    if video && info {
+    if video && info && fragmented && !indexed {
+        let mut candidate = hit(
+            kind,
+            i,
+            "分片媒体缺少末尾随机访问索引，可能仅含部分片段，请核对时长",
+        )?;
+        candidate.grade = "C";
+        Some(candidate)
+    } else if video && info {
         hit(kind, i, "ISO 媒体容器目录与数据块")
     } else {
         None
@@ -756,6 +770,10 @@ fn probe(
         b"ID3" if h[3] > 4 => return None,
         _ => {}
     }
+    if sig == b"%PDF-" && !documents::pdf_header(h) || sig == b"{\\rtf" && !documents::rtf_header(h)
+    {
+        return None;
+    }
     // Reject common false positives without speculative multi-megabyte reads.
     match sig {
         b"\xff\xd8\xff" if matches!(h[3], 0 | 255) => return None,
@@ -828,46 +846,9 @@ fn probe(
                     })
                     .and_then(|i| hit("xz", i, "XZ 头尾校验与压缩标记一致"))
             }
-            b"%PDF-" => find(b, b"%%EOF").and_then(|k| {
-                let mut n = k + 5;
-                if b.get(n) == Some(&13) {
-                    n += 1
-                }
-                if b.get(n) == Some(&10) {
-                    n += 1
-                }
-                let mut r = hit("pdf", n, "PDF 文件头、交叉引用入口与结束标记")?;
-                if find(&b[..k], b"startxref").is_none() {
-                    r.grade = "C";
-                    r.why = "PDF 结束标记存在，缺少交叉引用".into()
-                }
-                Some(r)
-            }),
+            b"%PDF-" => documents::pdf(b, size == limit),
             b"ID3" => mp3(b).filter(|r| r.n + 160 < size || size == max),
-            b"{\\rtf" => {
-                let mut depth = 0;
-                let mut escaped = false;
-                let mut result = None;
-                for (i, &c) in b.iter().enumerate() {
-                    if escaped {
-                        escaped = false;
-                        continue;
-                    }
-                    match c {
-                        92 => escaped = true,
-                        123 => depth += 1,
-                        125 => {
-                            depth -= 1;
-                            if depth == 0 {
-                                result = hit("rtf", i + 1, "RTF 分组闭合");
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                result
-            }
+            b"{\\rtf" => documents::rtf(b),
             b"\x1f\x8b\x08" => {
                 let mut gz = GzDecoder::new(b);
                 let cap = (64 * MIB).min(src.remaining.get().saturating_add(1));

@@ -1514,7 +1514,7 @@ impl App {
     fn base_filter(&self) -> impl Fn(&(usize, &Hit)) -> bool + '_ {
         let wps = self.wps_mode();
         let q = &self.list.query;
-        let search = q.search.to_lowercase();
+        let search = core::live::SearchTerms::new(&q.search);
         let days = [0, 1, 7, 30][q.period];
         let after = now().saturating_sub(days * 86400);
         move |&(i, h): &(usize, &Hit)| {
@@ -1542,12 +1542,7 @@ impl App {
             } else if !Tree::matches(q.scope, &self.tree.active, h) {
                 return false;
             }
-            search.is_empty()
-                || wps && h.why.to_lowercase().contains(&search)
-                || h.name.to_lowercase().contains(&search)
-                || h.alternates
-                    .iter()
-                    .any(|n| n.to_lowercase().contains(&search))
+            search.matches(h, wps, &mut String::new())
         }
     }
 

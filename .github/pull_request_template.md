@@ -1,10 +1,13 @@
 ## 变更说明
 
-<!-- 简述本 PR 的目的、实现方式与影响范围 -->
+<!-- 简述本 PR 的目的、实现方式与影响范围。
+PR 和提交历史通常公开，请检查作者邮箱、附件和日志。
+隐私请求与漏洞报告请使用私密渠道 https://github.com/backkomtom/jiyi-recovery/blob/main/SECURITY.md
+-->
 
 ## 检查清单
 
-- [ ] 我已阅读并遵守 [CONTRIBUTING.md](https://github.com/backkomtom/jiyi-recovery/blob/main/CONTRIBUTING.md)
+- [ ] 我已阅读并遵守 [贡献指南](https://github.com/backkomtom/jiyi-recovery/blob/main/CONTRIBUTING.md)。提交代码时，著作权仍归贡献者，维护者依[《用户协议》第 5.5 条](https://github.com/backkomtom/jiyi-recovery/blob/main/assets/legal/agreement.txt)获得包含商业再许可权的独立许可。
 - [ ] 改动只包含必要的源码或文档，不包含真实磁盘镜像、个人信息、密钥或构建产物
 - [ ] 已运行相关检查（或说明未运行原因）：
   - [ ] `cargo fmt --all -- --check`

@@ -29,4 +29,6 @@
 
 保存会话时请使用 .jiyi 后缀。仅可读写辑佚 v1 会话、恢复清单和容错镜像续作记录。
 
-许可见 LICENSE、NOTICE 与 THIRD-PARTY-NOTICES.txt。反馈请在联网设备上访问 https://github.com/backkomtom/jiyi-recovery/issues 。请删除路径、文件名、序列号等个人信息。
+许可见 LICENSE、NOTICE 与 THIRD-PARTY-NOTICES.txt。用户协议和隐私政策见 legal/ 目录。
+一般问题可在联网设备上访问 https://github.com/backkomtom/jiyi-recovery/issues 反馈，公开提交前请移除路径、文件名和序列号等信息。
+隐私请求、安全报告、商业授权及侵权通知请发至 ibackkomtom@outlook.com。漏洞也可私密报告至 https://github.com/backkomtom/jiyi-recovery/security/advisories/new 。

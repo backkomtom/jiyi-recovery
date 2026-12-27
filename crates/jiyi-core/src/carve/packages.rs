@@ -3,6 +3,9 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Parts {
+    main: Option<&'static str>,
+    conflict: bool,
+    slide: bool,
     office: Option<&'static str>,
     model: bool,
     content_types: bool,
@@ -66,6 +69,10 @@ fn small_entry(body: &[u8], method: usize) -> Option<std::borrow::Cow<'_, [u8]>>
 fn office_type(body: &[u8], method: usize) -> Option<&'static str> {
     let data = small_entry(body, method)?;
     let doc = roxmltree::Document::parse(std::str::from_utf8(&data).ok()?).ok()?;
+    if !doc.root_element().has_tag_name("Types") {
+        return None;
+    }
+    let mut main = None;
     let mut slide = None;
     for node in doc
         .root_element()
@@ -74,54 +81,92 @@ fn office_type(body: &[u8], method: usize) -> Option<&'static str> {
     {
         let content = node.attribute("ContentType").unwrap_or("");
         let part = node.attribute("PartName").unwrap_or("");
-        match (part, content.strip_prefix("application/vnd.").unwrap_or("")) {
+        let ext = match (part, content.strip_prefix("application/vnd.").unwrap_or("")) {
+            (
+                "/word/document.xml",
+                "openxmlformats-officedocument.wordprocessingml.document.main+xml",
+            ) => "docx",
+            ("/word/document.xml", "ms-word.document.macroEnabled.main+xml") => "docm",
+            ("/xl/workbook.xml", "openxmlformats-officedocument.spreadsheetml.sheet.main+xml") => {
+                "xlsx"
+            }
+            ("/xl/workbook.xml", "ms-excel.sheet.macroEnabled.main+xml") => "xlsm",
+            (
+                "/ppt/presentation.xml",
+                "openxmlformats-officedocument.presentationml.presentation.main+xml",
+            ) => "pptx",
+            ("/ppt/presentation.xml", "ms-powerpoint.presentation.macroEnabled.main+xml") => "pptm",
             (
                 "/word/document.xml",
                 "openxmlformats-officedocument.wordprocessingml.template.main+xml",
-            ) => return Some("dotx"),
-            ("/word/document.xml", "ms-word.template.macroEnabledTemplate.main+xml") => {
-                return Some("dotm")
-            }
+            ) => "dotx",
+            ("/word/document.xml", "ms-word.template.macroEnabledTemplate.main+xml") => "dotm",
             (
                 "/xl/workbook.xml",
                 "openxmlformats-officedocument.spreadsheetml.template.main+xml",
-            ) => return Some("xltx"),
-            ("/xl/workbook.xml", "ms-excel.template.macroEnabled.main+xml") => return Some("xltm"),
+            ) => "xltx",
+            ("/xl/workbook.xml", "ms-excel.template.macroEnabled.main+xml") => "xltm",
             (
                 "/ppt/presentation.xml",
                 "openxmlformats-officedocument.presentationml.template.main+xml",
-            ) => return Some("potx"),
-            ("/ppt/presentation.xml", "ms-powerpoint.template.macroEnabled.main+xml") => {
-                return Some("potm")
-            }
+            ) => "potx",
+            ("/ppt/presentation.xml", "ms-powerpoint.template.macroEnabled.main+xml") => "potm",
             (
                 "/ppt/presentation.xml",
                 "openxmlformats-officedocument.presentationml.slideshow.main+xml",
-            ) => return Some("ppsx"),
-            ("/ppt/presentation.xml", "ms-powerpoint.slideshow.macroEnabled.main+xml") => {
-                return Some("ppsm")
-            }
-            ("/xl/workbook.xml", "ms-excel.addin.macroEnabled.main+xml") => return Some("xlam"),
-            ("/ppt/presentation.xml", "ms-powerpoint.addin.macroEnabled.main+xml") => {
-                return Some("ppam")
-            }
+            ) => "ppsx",
+            ("/ppt/presentation.xml", "ms-powerpoint.slideshow.macroEnabled.main+xml") => "ppsm",
+            ("/xl/workbook.xml", "ms-excel.addin.macroEnabled.main+xml") => "xlam",
+            ("/ppt/presentation.xml", "ms-powerpoint.addin.macroEnabled.main+xml") => "ppam",
             (
                 "/ppt/slides/slide1.xml",
                 "openxmlformats-officedocument.presentationml.slide+xml",
-            ) => slide = Some("sldx"),
-            ("/ppt/slides/slide1.xml", "ms-powerpoint.slide.macroEnabled.12") => {
-                slide = Some("sldm")
+            ) => {
+                slide = Some("sldx");
+                continue;
             }
-            _ => (),
+            ("/ppt/slides/slide1.xml", "ms-powerpoint.slide.macroEnabled.12") => {
+                slide = Some("sldm");
+                continue;
+            }
+            ("/word/document.xml" | "/xl/workbook.xml" | "/ppt/presentation.xml", _) => {
+                return None
+            }
+            _ => continue,
+        };
+        if main.replace(ext).is_some() {
+            return None;
         }
     }
-    slide
+    main.or(slide)
 }
 
 impl Parts {
     pub(super) fn entry(&mut self, name: &[u8], body: &[u8], method: usize) {
         match name {
-            b"[Content_Types].xml" if !self.content_types => {
+            b"[Content_Types].xml" if self.content_types => self.conflict = true,
+            b"word/document.xml" | b"xl/workbook.xml" | b"ppt/presentation.xml" => {
+                let (family, root) = match name {
+                    b"word/document.xml" => ("docx", "document"),
+                    b"xl/workbook.xml" => ("xlsx", "workbook"),
+                    _ => ("pptx", "presentation"),
+                };
+                if self.main.replace(family).is_some() {
+                    self.conflict = true;
+                } else if let Some(bytes) = small_entry(body, method) {
+                    // Leave large or non-UTF-8 parts for the export assessment.
+                    if let Ok(text) = std::str::from_utf8(&bytes) {
+                        self.conflict |= !roxmltree::Document::parse(text).is_ok_and(|doc| {
+                            let node = doc.root_element();
+                            node.has_tag_name(root)
+                                && (family != "docx"
+                                    || node.children().any(|n| n.has_tag_name("body")))
+                        });
+                    }
+                }
+            }
+            b"ppt/slides/slide1.xml" => self.slide = true,
+            b"[Content_Types].xml" => {
                 self.content_types = true;
                 self.office = office_type(body, method);
             }
@@ -202,11 +247,24 @@ impl Parts {
         }
     }
     pub(super) fn resolve(&self, kind: &'static str) -> &'static str {
+        if let Some(main) = self.main {
+            let Some(ext) = self.office else { return "zip" };
+            if self.conflict || assessment::family(kind) != main || assessment::family(ext) != main
+            {
+                return "zip";
+            }
+            if matches!(kind, "docm" | "xlsm" | "pptm")
+                && matches!(
+                    ext,
+                    "docx" | "xlsx" | "pptx" | "dotx" | "xltx" | "potx" | "ppsx"
+                )
+            {
+                return "zip";
+            }
+            return ext;
+        }
         match (kind, self.office) {
-            ("docx" | "docm", Some(ext @ ("dotx" | "dotm")))
-            | ("xlsx" | "xlsm", Some(ext @ ("xltx" | "xltm" | "xlam")))
-            | ("pptx" | "pptm", Some(ext @ ("potx" | "potm" | "ppsx" | "ppsm" | "ppam"))) => ext,
-            ("zip", Some(ext @ ("sldx" | "sldm"))) => ext,
+            ("zip", Some(ext @ ("sldx" | "sldm"))) if self.slide && !self.conflict => ext,
             ("zip" | "jar" | "apk", _) if self.android && self.classes && !self.dex => "aar",
             ("zip" | "jar", _) if self.bundle && self.base_manifest => "aab",
             ("zip" | "jar", _) if self.web => "war",
@@ -233,5 +291,83 @@ impl Parts {
             ("zip", _) => self.scratch.unwrap_or(kind),
             _ => kind,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn package(entries: &[(&str, &str)]) -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut directory = Vec::new();
+        for &(name, text) in entries {
+            let mut head = [0u8; 30];
+            head[..4].copy_from_slice(b"PK\x03\x04");
+            head[4] = 20;
+            head[14..18].copy_from_slice(&crc32fast::hash(text.as_bytes()).to_le_bytes());
+            head[18..22].copy_from_slice(&(text.len() as u32).to_le_bytes());
+            head[22..26].copy_from_slice(&(text.len() as u32).to_le_bytes());
+            head[26..28].copy_from_slice(&(name.len() as u16).to_le_bytes());
+            let mut record = [0u8; 46];
+            record[..4].copy_from_slice(b"PK\x01\x02");
+            record[6..32].copy_from_slice(&head[4..]);
+            record[42..].copy_from_slice(&(data.len() as u32).to_le_bytes());
+            directory.extend(record);
+            directory.extend(name.as_bytes());
+            data.extend(head);
+            data.extend(name.as_bytes());
+            data.extend(text.as_bytes());
+        }
+        let mut end = [0u8; 22];
+        end[..4].copy_from_slice(b"PK\x05\x06");
+        end[8] = entries.len() as u8;
+        end[10] = end[8];
+        end[12..16].copy_from_slice(&(directory.len() as u32).to_le_bytes());
+        end[16..20].copy_from_slice(&(data.len() as u32).to_le_bytes());
+        data.extend(directory);
+        data.extend(end);
+        data
+    }
+
+    #[test]
+    fn office_main_part_must_agree_with_manifest() {
+        let manifest = (
+            "[Content_Types].xml",
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.ms-word.document.macroEnabled.main+xml"/></Types>"#,
+        );
+        let word = (
+            "word/document.xml",
+            r#"<w:document xmlns:w="urn:w"><w:body/></w:document>"#,
+        );
+        let excel = ("xl/workbook.xml", "<workbook/>");
+        let doc = package(&[word, manifest]);
+        assert_eq!(zip(&doc).unwrap().kind, "docm");
+        assert_eq!(
+            assessment::archive(&doc, "docm", &mut (4 * MIB)).unwrap(),
+            "docm"
+        );
+        for entries in [
+            vec![word],
+            vec![manifest, excel],
+            vec![word, excel, manifest],
+            vec![manifest, word, word],
+            vec![manifest, (word.0, "<wrong/>")],
+        ] {
+            let data = package(&entries);
+            assert_eq!(zip(&data).unwrap().kind, "zip");
+            assert!(assessment::archive(&data, "docx", &mut (4 * MIB)).is_err());
+        }
+        let fake = package(&[(
+            "notes.txt",
+            "[Content_Types].xml word/document.xml xl/ ppt/",
+        )]);
+        assert_eq!(formats::backup_zip_hint(&fake, &[]), "");
+        assert_eq!(formats::backup_zip_hint(&doc, &[]), "docm");
+        assert_eq!(formats::backup_zip_hint(&doc[..90], &doc[90..]), "docx");
+        assert_eq!(
+            formats::backup_name("方案.ppsx.bak", "pptx").as_deref(),
+            Some("方案.ppsx")
+        );
     }
 }

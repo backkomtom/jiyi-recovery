@@ -158,9 +158,20 @@ fn only_marked_v1_sessions_import_and_resume() {
     let header: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
     assert_eq!(header["schema"], "org.jiyi.recovery.session");
     assert_eq!(header["session_format"], 1);
-    assert_eq!(header["agreement"], "1");
+    assert_eq!(header["agreement"], jiyi_app::POLICY);
     let row = lines.next().unwrap();
     assert_eq!(seal_session(format!("{header}\n{row}\n"), 1), original);
+    // A policy revision does not change the session format.
+    let mut previous = header.clone();
+    previous["agreement"] = "1".into();
+    previous["version"] = "0.1.1".into();
+    let stream = seal_session(format!("{previous}\n{row}\n"), 1);
+    fs::write(d.file("previous.jiyi"), stream).unwrap();
+    assert_eq!(
+        d.call(&["list", "disk.img", "-s", "previous.jiyi"], true)
+            .len(),
+        1
+    );
     for key in ["schema", "session_format", "checkpoints"] {
         let mut invalid = header.clone();
         invalid.as_object_mut().unwrap().remove(key);

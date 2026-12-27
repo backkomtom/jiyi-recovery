@@ -417,6 +417,21 @@ pub struct Index {
     stale_replaced: usize,
 }
 impl Index {
+    fn lookup_summary(&self, before: usize) -> String {
+        let added = self.rows.len() - before;
+        let mut full = 0;
+        let mut partial = 0;
+        let mut unknown = 0;
+        for hit in self.rows.iter().filter(|h| h.current != 1) {
+            match hit.path_state.as_str() {
+                "full" => full += 1,
+                "partial" => partial += 1,
+                _ => unknown += 1,
+            }
+        }
+        format!("已停止深扫，已自动补找原名与目录，新增 {added} 项候选。\n除现存文件外，完整路径 {full} 项，部分路径 {partial} 项，原名未知 {unknown} 项。可从断点继续扫描。")
+    }
+
     // The active interval with the furthest end witnesses every overlap
     // at the next start. Union the owners, not the intervals: one fragmented
     // file can connect otherwise disjoint clusters. Never enumerate all pairs.
@@ -1558,7 +1573,9 @@ impl Session {
                 .as_ref()
                 .map_or_else(stopped, |o| o.control.stopping());
             if was_stopped {
-                // 提前停止时也尽量自动完成原名与路径核对，避免用户再手工补找。
+                // 完整核对会新增目录候选。定向、空闲块和分批扫描只关联已有结果。
+                let full_lookup =
+                    mode == "deep" && point.scope.is_default() && point.batch_start.is_none();
                 if mode != "quick"
                     && !self.index.rows.is_empty()
                     && !self.volumes().is_empty()
@@ -1570,19 +1587,41 @@ impl Session {
                         STOP.store(false, Relaxed);
                         RestoreStop
                     });
-                    match self.names_observed(false, observer.as_deref_mut()) {
+                    let before = self.index.rows.len();
+                    let result = self.names_observed(full_lookup, observer.as_deref_mut());
+                    let next = if observer.is_some() {
+                        "可在“原目录”中点击“补找原名”。"
+                    } else {
+                        "可使用 --resume 和 --find-names 补找原名。"
+                    };
+                    let summary = match result {
+                        Ok(()) if full_lookup => self.index.lookup_summary(before),
                         Ok(()) => {
-                            self.notice = "已停止，已自动补找原名与路径；当前结果可预览、保存和恢复。".into()
+                            format!("已停止深扫，已核对已有候选的原名。要查找更多目录记录，{next}")
                         }
-                        Err(e) => {
-                            self.notice =
-                                format!("已停止，当前结果可预览、保存和恢复；原名核对未完成，可稍后补找原名。{e}")
+                        Err(_)
+                            if observer
+                                .as_ref()
+                                .map_or_else(stopped, |o| o.control.stopping()) =>
+                        {
+                            format!("已停止原名核对，已保留当前结果。{next}")
                         }
-                    }
+                        Err(e) => format!("已停止深扫，原名核对未完成。{next}{e}"),
+                    };
+                    self.notice = if self.notice.is_empty() {
+                        summary
+                    } else {
+                        format!("{summary}\n{}", self.notice)
+                    };
                     self.src.check()?;
+                } else if mode == "quick" || self.index.rows.is_empty() {
+                    self.notice = "已停止扫描，可继续查找文件。".into();
+                } else if self.volumes().is_empty() {
+                    self.notice = "已停止深扫，未识别到可核对原名的目录结构。".into();
                 } else {
                     self.notice =
-                        "已停止，当前结果可预览、保存和恢复。需要原路径时请补找原名。".into();
+                        "已停止深扫，已跳过原名核对。需要原路径时请在“原目录”中点击“补找原名”。"
+                            .into();
                 }
                 return Ok(ScanOutcome::Stopped);
             }

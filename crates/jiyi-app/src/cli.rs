@@ -501,7 +501,11 @@ pub fn run_os(args: Vec<OsString>, live: bool) -> Result<i32> {
             sess.save(&t, p)?
         }
         if interrupted || stopped() {
-            eprintln!("已停止扫描。");
+            if sess.notice.is_empty() {
+                eprintln!("已停止扫描。");
+            } else {
+                eprintln!("{}", sess.notes());
+            }
             return Ok(130);
         }
         for h in &sess.index.rows {

@@ -1053,20 +1053,21 @@ mod tests {
             assert_eq!(chosen.version, "0.1.0");
         }
         assert!(best_release(&records, "amd64", "0.1.0-1", false, compare_versions)?.is_none());
-        let patch = [release("v0.1.3", "jiyi-recovery_0.1.3-1_amd64.deb")];
+        let patch = [release("v0.1.4", "jiyi-recovery_0.1.4-1_amd64.deb")];
         for old in [
             "0.1.0~beta1-1",
             "0.1.0~beta2-1",
             "0.1.0-1",
             "0.1.1-1",
             "0.1.2-1",
-            "0.1.3~beta1-1",
+            "0.1.3-1",
+            "0.1.4~beta1-1",
         ] {
             let chosen =
                 best_release(&patch, "amd64", old, old.contains('~'), compare_versions)?.unwrap();
-            assert_eq!(chosen.version, "0.1.3");
+            assert_eq!(chosen.version, "0.1.4");
         }
-        assert!(best_release(&patch, "amd64", "0.1.3-1", false, compare_versions)?.is_none());
+        assert!(best_release(&patch, "amd64", "0.1.4-1", false, compare_versions)?.is_none());
         Ok(())
     }
     #[test]

@@ -414,7 +414,7 @@ pub fn task_page(app: &mut App, ui: &mut Ui, cx: &Cx, live_snap: Option<core::li
                 cx,
                 &mut app.lookup_checked,
                 false,
-                Some("停止后核对原名"),
+                Some("停止后核对原名与目录"),
                 !stopping,
             );
         }

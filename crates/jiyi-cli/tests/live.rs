@@ -281,7 +281,21 @@ fn early_stop_automatically_recovers_names() {
     std::env::set_var("JIYI_ENGINE", env!("CARGO_BIN_EXE_jiyi-recover"));
     let dir = temp_dir();
     let path = dir.join("fat.img");
-    fs::write(&path, fat16_deleted_vcard()).unwrap();
+    // 同时保留可直接关联的 vCard，另设一个无文件签名、只能从目录找回的文件。
+    let mut image = fat16_deleted_vcard();
+    let folder = 257 * 512 + 32;
+    image[folder..folder + 11].copy_from_slice(b"REPORTS    ");
+    image[folder + 11] = 0x10;
+    image[folder + 26..folder + 28].copy_from_slice(&2u16.to_le_bytes());
+    image[516..518].copy_from_slice(&0xffffu16.to_le_bytes());
+    let directory = 265 * 512;
+    image[directory..directory + 512].fill(0);
+    image[directory..directory + 11].copy_from_slice(b"\xe5LAN    TXT");
+    image[directory + 11] = 0x20;
+    image[directory + 26..directory + 28].copy_from_slice(&3u16.to_le_bytes());
+    image[directory + 28..directory + 32].copy_from_slice(&4u32.to_le_bytes());
+    image[directory + 512..directory + 516].copy_from_slice(b"plan");
+    fs::write(&path, image).unwrap();
     let session = Session::new(Source::open(&path, false, Access::Desktop).unwrap());
     assert!(!session.volumes().is_empty(), "应识别为 FAT16 卷");
     let live = LiveScan::start(session, "deep".into(), false).unwrap();
@@ -303,10 +317,27 @@ fn early_stop_automatically_recovers_names() {
         std::thread::sleep(Duration::from_millis(1));
     }
     let control = live.control.clone();
-    let (session, result) = live.finish().unwrap();
+    let (mut session, result) = live.finish().unwrap();
     result.unwrap();
     assert!(stopped, "测试应在扫描完成前停止，才能覆盖提前停止分支");
     assert_eq!(control.snapshot().status, Status::Stopped);
+    assert!(!session.points["deep"].complete);
+    assert!(session
+        .index
+        .rows
+        .iter()
+        .any(|h| h.name.starts_with("REPORTS/") && h.name.ends_with("LAN.TXT")));
+    assert!(session.notice.contains("部分路径"));
+    let names = |s: &Session| {
+        s.index
+            .rows
+            .iter()
+            .map(|h| h.name.clone())
+            .collect::<Vec<_>>()
+    };
+    let auto = names(&session);
+    session.names(true).unwrap();
+    assert_eq!(names(&session), auto, "手动补找不应再补出遗漏的目录");
     assert!(
         session.notice.contains("自动补找原名"),
         "提前停止后应自动补找原名: {:?}",

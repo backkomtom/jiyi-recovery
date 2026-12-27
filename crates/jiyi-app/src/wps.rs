@@ -71,6 +71,25 @@ pub fn normalize(h: &mut Hit, file: &dyn discover::Reader) -> Result<()> {
 pub fn group_name(h: &Hit) -> String {
     let name = h.name.rsplit('/').next().unwrap_or(&h.name);
     let stem = name.rsplit_once('.').map_or(name, |p| p.0);
+    // WPS 在原文件名后追加文档标识、毫秒时间戳和扩展名。只去掉时间戳，
+    // 保留标识以区分不同目录里同名的文档，避免把普通长编号当成日期。
+    let mut parts = stem.rsplitn(3, '.');
+    if let (Some(stamp), Some(id), Some(original)) = (parts.next(), parts.next(), parts.next()) {
+        if !original.is_empty()
+            && id.len() == 32
+            && id.bytes().all(|b| b.is_ascii_hexdigit())
+            && stamp.len() == 17
+            && stamp.starts_with("20")
+            && stamp.bytes().all(|b| b.is_ascii_digit())
+        {
+            return format!(
+                "{}.{}.{}",
+                original.to_lowercase(),
+                id.to_ascii_lowercase(),
+                h.ext
+            );
+        }
+    }
     let mut key = stem.to_lowercase();
     if let Some((start, _)) = stem.match_indices("20").find(|&(i, _)| {
         if i == 0 || stem.as_bytes()[i - 1].is_ascii_digit() {
@@ -205,5 +224,28 @@ mod tests {
             (cost, 1, 1)
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn group_name_strips_millisecond_wps_timestamps() {
+        let make = |name: &str| Hit {
+            name: name.into(),
+            ext: "wps".into(),
+            mode: "wps".into(),
+            ..Hit::default()
+        };
+        let a = make("文字文稿.wps.B37A216102D956767A34F7022A9E8073.20261222172618533.wps");
+        let b = make("文字文稿.wps.B37A216102D956767A34F7022A9E8073.20261222152524533.wps");
+        assert_eq!(group_name(&a), group_name(&b));
+        let other = make("文字文稿.wps.B37A216102D956767A34F7022A9E8074.20261222152524533.wps");
+        assert_ne!(group_name(&a), group_name(&other));
+        assert_ne!(
+            group_name(&make("编号.20261222172618533.wps")),
+            group_name(&make("编号.20261222152524533.wps"))
+        );
+        assert_eq!(
+            group_name(&a),
+            "文字文稿.wps.b37a216102d956767a34f7022a9e8073.wps"
+        );
     }
 }

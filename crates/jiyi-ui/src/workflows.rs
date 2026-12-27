@@ -401,17 +401,17 @@ impl App {
                         );
                         self.log(LogLevel::Info, "检查更新", &msg);
                         self.update_available = Some(release);
-                        self.update_msg = Some((true, msg));
+                        self.update_msg = Some(Ok(msg));
                         if auto {
                             self.toast(Tone::Info, "发现新版，可在设置中下载并验证");
                         }
                     }
                     Ok(None) => {
-                        self.update_msg = Some((true, "未发现适用于本机的更高版本。".into()));
+                        self.update_msg = Some(Ok("未发现适用于本机的更高版本。".into()));
                     }
                     Err(e) => {
                         self.log_error("检查更新", "未完成", &e.to_string());
-                        self.update_msg = Some((false, e.to_string()));
+                        self.update_msg = Some(Err(e));
                     }
                 }
                 if !auto {
@@ -422,7 +422,7 @@ impl App {
                 Ok(stage) => self.open_modal(ModalKind::InstallConfirm { stage: Some(stage) }),
                 Err(e) => {
                     self.log_error("下载更新", "未完成", &e.to_string());
-                    self.update_msg = Some((false, e.to_string()));
+                    self.update_msg = Some(Err(e));
                     self.open_modal(ModalKind::About);
                 }
             },
@@ -439,7 +439,12 @@ impl App {
                 }
                 Err(e) => {
                     self.log_error("安装更新", "未完成", &e.to_string());
-                    self.error_modal("安装未完成", &e.to_string());
+                    if e.is::<update::VerificationError>() {
+                        self.update_msg = Some(Err(e));
+                        self.open_modal(ModalKind::About);
+                    } else {
+                        self.error_modal("安装未完成", &e.to_string());
+                    }
                 }
             },
             JobDone::Health { result } => match result {
@@ -1100,11 +1105,12 @@ pub fn start_update_check(app: &mut App, auto: bool) {
     }
     app.update_available = None;
     app.update_msg = None;
+    let include_beta = !auto && app.update_beta;
     actions::spawn(
         app,
         JobMeta::new("检查更新", update::RELEASES, JobVisual::Generic),
         move || JobDone::Update {
-            result: update::online(),
+            result: update::online(include_beta),
             auto,
         },
     );

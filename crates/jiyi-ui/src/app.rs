@@ -958,8 +958,9 @@ pub struct App {
 
     // 关于/更新
     pub update_auto: bool,
+    pub update_beta: bool,
     pub update_available: Option<update::Release>,
-    pub update_msg: Option<(bool, String)>,
+    pub update_msg: Option<Result<String>>,
 
     // 单实例
     pub instance: Option<std::os::unix::net::UnixDatagram>,
@@ -1155,6 +1156,7 @@ impl App {
             results_frame: None,
             raid: RaidState::new(),
             update_auto: false,
+            update_beta: false,
             update_available: None,
             update_msg: None,
             instance: opts.instance,

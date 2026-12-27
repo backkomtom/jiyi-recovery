@@ -2,7 +2,7 @@
 //! 桌面版与命令行共用 `jiyi-app` 的只读来源、恢复与校验规则；
 //! 引擎协议通过 `__engine` 自调度子进程运行（见 `jiyi_app::engine`）。
 
-use jiyi_app::{cli, engine, live_boot};
+use jiyi_app::{cli, engine, live_boot, update};
 use std::process::exit;
 
 fn main() {
@@ -20,10 +20,14 @@ fn main() {
         );
     }
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.len() == 1 && args[0] == "--install-update" {
-        if let Err(error) = jiyi_app::update::install_authorized() {
+    if args.len() == 1 && (args[0] == "--install-update" || args[0] == "--install-beta-update") {
+        if let Err(error) = update::install_authorized(args[0] == "--install-beta-update") {
             eprintln!("辑佚  {error}");
-            exit(1);
+            exit(
+                error
+                    .downcast_ref::<update::VerificationError>()
+                    .map_or(1, |kind| *kind as i32),
+            );
         }
         return;
     }

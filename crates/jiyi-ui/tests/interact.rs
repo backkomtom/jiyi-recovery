@@ -2358,6 +2358,40 @@ fn about_links_and_selfcheck() {
 }
 
 #[test]
+fn about_beta_opt_in_and_verification_recovery() {
+    use jiyi_app::update::{VerificationError, RELEASES};
+    use jiyi_ui::app::JobDone;
+    let mut d = Driver::new(jiyi_ui::actions::open_about);
+    d.settle(18);
+    let beta = "手动检查时包含 Beta 测试版（仅本次运行）";
+    assert!(!d.app().update_beta);
+    d.click_label(beta);
+    assert!(d.app().update_beta && !d.app().busy());
+    for done in [
+        JobDone::DownloadUpdate {
+            result: Err(VerificationError::Signature.into()),
+        },
+        JobDone::Install {
+            result: Err(VerificationError::Digest.into()),
+        },
+    ] {
+        let ctx = d.app().ctx.clone();
+        d.app_mut().finish_job(done, &ctx);
+        d.settle(18);
+        assert!(d.app().update_available.is_none());
+        d.click_label("前往 GitHub 重新下载");
+        assert_eq!(
+            d.h.output().platform_output.commands,
+            [egui::OutputCommand::OpenUrl(egui::OpenUrl::new_tab(
+                RELEASES
+            ))]
+        );
+    }
+    d.click_label(beta);
+    assert!(!d.app().update_beta && d.app().update_msg.is_none());
+}
+
+#[test]
 fn about_live_mode_leaves_online_actions_and_settings_inactive() {
     let mut d = Driver::new(|app| {
         app.live = true;
@@ -2370,6 +2404,7 @@ fn about_live_mode_leaves_online_actions_and_settings_inactive() {
         "项目主页",
         "backkomtom",
         "检查更新",
+        "手动检查时包含 Beta 测试版（仅本次运行）",
         "启动时自动检查更新",
         "保存设置",
         "清除本地设置",
@@ -2379,7 +2414,7 @@ fn about_live_mode_leaves_online_actions_and_settings_inactive() {
             d.h.output().platform_output.commands.is_empty(),
             "{caption}"
         );
-        assert!(!d.app().update_auto && !d.app().busy());
+        assert!(!d.app().update_auto && !d.app().update_beta && !d.app().busy());
         assert!(matches!(
             d.app().modal.as_ref().map(|m| &m.kind),
             Some(ModalKind::About)

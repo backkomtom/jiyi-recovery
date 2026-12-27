@@ -1681,6 +1681,15 @@ impl App {
             self.close_modal();
         }
         ui.add_space(10.0);
+        if verified.version.contains("-Beta-") {
+            body_text(
+                ui,
+                cx.pal,
+                "这是 Beta 测试版，功能可能不稳定。",
+                13.0,
+                cx.pal.warning,
+            );
+        }
         body_text(ui, cx.pal,
             "签名、摘要和安装包信息已通过核验。请先保存需要的会话。点击安装后将再次核验并请求系统授权，关闭此窗口会清理下载的副本。",
             13.0, cx.pal.text_soft);
@@ -2054,6 +2063,7 @@ impl App {
 
     fn terms_modal(&mut self, ui: &mut Ui, cx: &Cx, third_party: bool) {
         let pal = *cx.pal;
+        let policy_title = format!("辑佚数据恢复 · 第 {} 版", core::POLICY);
         let (title, subtitle, content) = if third_party {
             (
                 "软件许可与第三方声明",
@@ -2067,7 +2077,7 @@ impl App {
                 ),
             )
         } else {
-            ("用户协议与隐私政策", "辑佚数据恢复 · 第 1 版", core::TERMS)
+            ("用户协议与隐私政策", policy_title.as_str(), core::TERMS)
         };
         if modal_header(ui, cx, Some(Icon::FileText), title, Some(subtitle), true) {
             self.close_modal();
@@ -2195,14 +2205,19 @@ impl App {
                         12.5,
                         pal.warning,
                     );
-                } else if let Some((ok, msg)) = &self.update_msg {
-                    body_text(
-                        ui,
-                        &pal,
-                        msg,
-                        12.5,
-                        if *ok { pal.success } else { pal.danger },
-                    );
+                } else if let Some(Ok(msg)) = &self.update_msg {
+                    body_text(ui, &pal, msg, 12.5, pal.success);
+                } else if let Some(Err(error)) = &self.update_msg {
+                    body_text(ui, &pal, &error.to_string(), 12.5, pal.danger);
+                    if error.is::<update::VerificationError>() {
+                        web_link(
+                            ui,
+                            cx,
+                            Btn::secondary("前往 GitHub 重新下载"),
+                            update::RELEASES,
+                            true,
+                        );
+                    }
                 } else {
                     body_text(
                         ui,
@@ -2213,6 +2228,20 @@ impl App {
                     );
                 }
                 ui.add_space(7.0);
+                let can_change = !self.live && !self.busy();
+                if checkbox(
+                    ui,
+                    cx,
+                    &mut self.update_beta,
+                    false,
+                    Some("手动检查时包含 Beta 测试版（仅本次运行）"),
+                    can_change,
+                )
+                .changed()
+                {
+                    self.update_available = None;
+                    self.update_msg = None;
+                }
                 row(ui, 6.0, |ui| {
                     checkbox(
                         ui,

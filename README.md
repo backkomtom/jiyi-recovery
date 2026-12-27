@@ -1,6 +1,13 @@
 <h1 align="center">辑佚数据恢复（Jiyi Recovery）</h1>
 
 <p align="center">
+  <strong><a href="https://github.com/backkomtom/jiyi-recovery/releases/latest">下载最新稳定版</a></strong> ·
+  <a href="#下载安装">选择 DEB 安装包</a> ·
+  <a href="https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.2/jiyi-live_0.1.2_amd64-arm64-loong64-mips64el-mips64.tar.gz">下载五架构通用 Live 包</a> ·
+  <a href="#通过-github-api-下载">下载慢？试试 GitHub API</a>
+</p>
+
+<p align="center">
   <img src="crates/jiyi-ui/assets/brand/appicon.png" alt="辑佚数据恢复 logo" width="120">
 </p>
 
@@ -9,7 +16,6 @@
 </p>
 
 <p align="center">
-  <a href="#下载安装">立即下载</a> ·
   <a href="#核心能力">核心能力</a> ·
   <a href="#使用方法">使用方法</a> ·
   <a href="#界面预览">界面预览</a> ·
@@ -26,7 +32,7 @@
   <img src="https://img.shields.io/badge/实现-Rust-yellow" alt="实现语言">
 </p>
 
-> ⚠️ **当前版本 `v0.1.1`**，本次更新改进 FAT 文件名恢复、任务停止和导出失败提示。[查看发布记录](https://github.com/backkomtom/jiyi-recovery/releases/latest)。恢复前请先停止向来源磁盘写入；重要数据请提前备份。
+> ⚠️ **当前版本 `v0.1.2`**，新增手动检查 Beta 版本的选项，完善更新验证提示。**升级后首次使用需重新阅读并确认《用户协议》和《隐私政策》。** [查看发布记录](https://github.com/backkomtom/jiyi-recovery/releases/latest)。恢复前请先停止向来源磁盘写入；重要数据请提前备份。
 
 ---
 
@@ -108,7 +114,7 @@
 
 > 欢迎在 [Issues](https://github.com/backkomtom/jiyi-recovery/issues) 反馈问题（请注明系统版本和处理器架构；提交前请隐去个人与设备信息）。
 
-**第一步：查询当前架构**，在终端运行：
+**查询当前架构**，在终端运行：
 
 ```bash
 uname -m
@@ -118,24 +124,54 @@ getconf GNU_LIBC_VERSION
 
 | 处理器架构 | 适用硬件 | 安装包（[全部发布文件](https://github.com/backkomtom/jiyi-recovery/releases)） |
 | --- | --- | --- |
-| `x86_64` / `amd64` | 常见 64 位 x86 处理器 | [**jiyi-recovery_0.1.1-1_amd64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.1/jiyi-recovery_0.1.1-1_amd64.deb) |
-| `aarch64` / `arm64` | 64 位 ARM 处理器 | [**jiyi-recovery_0.1.1-1_arm64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.1/jiyi-recovery_0.1.1-1_arm64.deb) |
-| `loongarch64` / `loong64` | LoongArch64 处理器（LP64D ABI v1，glibc ≥ 2.36） | [**jiyi-recovery_0.1.1-1_loong64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.1/jiyi-recovery_0.1.1-1_loong64.deb) |
-| `mips64el` | MIPS64r2 小端（N64） | [**jiyi-recovery_0.1.1-1_mips64el.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.1/jiyi-recovery_0.1.1-1_mips64el.deb) |
-| `mips64` | MIPS64r2 大端（N64） | [**jiyi-recovery_0.1.1-1_mips64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.1/jiyi-recovery_0.1.1-1_mips64.deb) |
+| `x86_64` / `amd64` | 常见 64 位 x86 处理器 | [**jiyi-recovery_0.1.2-1_amd64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.2/jiyi-recovery_0.1.2-1_amd64.deb) |
+| `aarch64` / `arm64` | 64 位 ARM 处理器 | [**jiyi-recovery_0.1.2-1_arm64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.2/jiyi-recovery_0.1.2-1_arm64.deb) |
+| `loongarch64` / `loong64` | LoongArch64 处理器（LP64D ABI v1，glibc ≥ 2.36） | [**jiyi-recovery_0.1.2-1_loong64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.2/jiyi-recovery_0.1.2-1_loong64.deb) |
+| `mips64el` | MIPS64r2 小端（N64） | [**jiyi-recovery_0.1.2-1_mips64el.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.2/jiyi-recovery_0.1.2-1_mips64el.deb) |
+| `mips64` | MIPS64r2 大端（N64） | [**jiyi-recovery_0.1.2-1_mips64.deb**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.2/jiyi-recovery_0.1.2-1_mips64.deb) |
 
 > LoongArch64 旧 ABI、MIPS N32 和 MIPS Release 6 需要各自匹配的构建环境；使用 `loongarch64` 作为包架构名的系统还需核对加载器和 ABI。
 
-**第二步：校验并安装**
+### 通过 GitHub API 下载
+
+浏览器下载慢或经常中断时，可用下面的命令从 `api.github.com` 获取附件，并在中断后重新运行以续传。GitHub 可能将两种方式都转到同一附件服务器，实际速度取决于网络。直接在浏览器打开 API 地址通常只会看到 JSON。
+
+在另一块磁盘的空目录中运行，需要 `curl`、`jq` 和 `dpkg`。默认下载本机架构的 DEB，下载便携版时改用注释里的 `file` 行。命令会在当前目录保存软件包、清单、签名和发布公钥。
 
 ```bash
-arch=$(dpkg --print-architecture)
-deb="jiyi-recovery_0.1.1-1_$arch.deb"
+(
+  set -eu
+  api=https://api.github.com/repos/backkomtom/jiyi-recovery/releases
+  file="jiyi-recovery_0.1.2-1_$(dpkg --print-architecture).deb"
+  # file="jiyi-live_0.1.2_amd64-arm64-loong64-mips64el-mips64.tar.gz"
+  release=$(curl -q -fsSL --proto '=https' --retry 3 "$api/tags/v0.1.2")
+  for name in SHA256SUMS SHA256SUMS.sig release-public.pem "$file"; do
+    id=$(printf '%s' "$release" | jq -er --arg n "$name" '.assets[] | select(.name == $n) | .id')
+    curl -q -fL --proto '=https' --retry 3 -C - -H 'Accept: application/octet-stream' \
+      -o "$name.part" "$api/assets/$id"
+    mv -- "$name.part" "$name"
+  done
+)
+```
 
-# 建议与 SHA256SUMS 放在同一目录后先校验
-sha256sum --check --ignore-missing SHA256SUMS
+下载完成后，按[校验与安装](#校验与安装)核验安装包或 Live 包。若命令未找到对应附件，请先对照上表确认架构名称。
 
-sudo apt install "./$deb"
+### 校验与安装
+
+使用浏览器下载时，请同时下载同一版本的 [SHA256SUMS](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.2/SHA256SUMS) 和 [SHA256SUMS.sig](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.2/SHA256SUMS.sig)，放到软件包所在目录。用已信任的公钥验证清单，再核对目标文件的摘要。已安装用户可使用下方的本机公钥路径。首次安装可下载[发布公钥](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.2/release-public.pem)（API 命令已一并下载）。用 `sha256sum release-public.pem` 计算指纹，通过可信渠道核实后，将 `key` 改为 `./release-public.pem`。
+
+```bash
+key=/usr/lib/jiyi-recovery/release-public.pem
+file="jiyi-recovery_0.1.2-1_$(dpkg --print-architecture).deb"
+# file="jiyi-live_0.1.2_amd64-arm64-loong64-mips64el-mips64.tar.gz"
+openssl dgst -sha256 -verify "$key" -signature SHA256SUMS.sig SHA256SUMS &&
+  awk -v name="$file" '$2 == name' SHA256SUMS | sha256sum --check -
+```
+
+确认显示 `Verified OK` 且所选文件的摘要校验通过后，再执行以下 DEB 安装命令。便携版请跳到 [Live 便携版](#live-便携版免安装)。
+
+```bash
+sudo apt install "./jiyi-recovery_0.1.2-1_$(dpkg --print-architecture).deb"
 jiyi-recovery
 ```
 
@@ -148,7 +184,7 @@ jiyi-recover accept-license        # 阅读用户协议与隐私政策
 ```
 
 > **安装提示**：
-> * 本版 DEB 版本为 `0.1.1-1`。已安装 v0.1.0、Beta-1 或 Beta-2 的用户可以在“关于”中检查更新，也可以用上面的命令直接升级。
+> * 本版 DEB 版本为 `0.1.2-1`。已安装 v0.1.1、v0.1.0、Beta-1 或 Beta-2 的用户可以在“关于”中检查更新，也可以用上面的命令直接升级。
 > * 如果图形安装器提示“安装包损坏”，请先核对 `ls -l` 文件大小和 `sha256sum`；确认文件完整后，使用终端 `sudo apt install ./文件名.deb` 安装。部分系统提示 `_apt` 无法访问桌面文件属于常见警告，不影响安装；
 > * 若系统安全中心拦截未签名应用，请在测试机中按系统提示开启开发者模式或允许可信来源后再安装；
 > * 使用普通桌面账户启动，访问受限设备时由系统弹窗单独授权；
@@ -156,16 +192,26 @@ jiyi-recover accept-license        # 阅读用户协议与隐私政策
 
 ### Live 便携版（免安装）
 
-下载 [**五架构通用 Live 包**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.1/jiyi-live_0.1.1_amd64-arm64-loong64-mips64el-mips64.tar.gz)，同一份压缩包可在 x86_64、ARM64、LoongArch64 和 MIPS64 大小端系统上使用。解压即可运行，完整说明（内存工作区、启动方式、与安装版的差异和使用限制）见 [Live 便携模式](#live-便携模式内存运行)。
+下载 [**五架构通用 Live 包**](https://github.com/backkomtom/jiyi-recovery/releases/download/v0.1.2/jiyi-live_0.1.2_amd64-arm64-loong64-mips64el-mips64.tar.gz)，同一份压缩包可在 x86_64、ARM64、LoongArch64 和 MIPS64 大小端系统上使用。解压即可运行，完整说明（内存工作区、启动方式、与安装版的差异和使用限制）见 [Live 便携模式](#live-便携模式内存运行)。
 
 ```bash
-tar -xzf jiyi-live_0.1.1_amd64-arm64-loong64-mips64el-mips64.tar.gz
+tar -xzf jiyi-live_0.1.2_amd64-arm64-loong64-mips64el-mips64.tar.gz
 ./jiyi-live/start.sh
 ```
 
-### 从源码运行
+### 发布包由谁制作
 
-适合无法使用预编译包或希望自行构建的环境，详见[从源码构建](#从源码构建)与[构建与发布指南](docs/BUILDING.md)。
+GitHub Releases 里的预编译包由我（项目维护者 [backkomtom](https://github.com/backkomtom)）负责打包、核验、签名和发布。为了让五种架构使用同一份源码，我通过仓库的 [Linux packages 工作流](.github/workflows/release.yml) 从同一提交构建五个 DEB 和一个通用 Live 包，核对两种包中的程序后，再签署总清单。签名可以验证清单来源，摘要可以检查文件是否与清单一致。
+
+如果你对预编译包的来源有顾虑，可以检出对应的版本标签，按[构建与发布指南](docs/BUILDING.md)自行编译打包。也可以把下面这段话交给自己的 AI 助手。
+
+> 请从 `backkomtom/jiyi-recovery` 检出 `v0.1.2`，先读 [AGENTS.md](AGENTS.md)、[构建与发布](docs/BUILDING.md)和[验收指南](TESTING.md)。使用锁定依赖从源码构建，在空目录里生成适合我这台 Linux 电脑的 DEB，检查版本、架构和摘要，告诉我文件位置和验证结果。如果我要 Live 包，请按项目约定构建五个架构，合成一个通用包并核对 15 个程序。只做本地打包，跳过发布签名和上传。
+
+### 更新与签名异常
+
+安装版可在“关于”中检查更新。默认只查稳定版。**“手动检查时包含 Beta 测试版（仅本次运行）”默认关闭，退出后恢复默认。**勾选后点击“检查更新”，程序会从最近十个发布记录中选择适用于本机的最新稳定版或 Beta。切换选项后请重新检查。启动时自动检查仅查询稳定版，下载和安装分别确认。取消勾选不会降级已安装的 Beta。**测试版可能不稳定，建议先用镜像副本试用。**
+
+签名验证失败时，程序会停止更新。可能是发布密钥按计划轮换、原密钥遗失或疑似泄露后更换，也可能是不同版本的清单与签名混用、文件损坏或遭到篡改。请到 [GitHub 发布页](https://github.com/backkomtom/jiyi-recovery/releases)查看公告，重新下载同一版本的文件并[验签](#校验与安装)。如有换钥，先通过已信任的渠道核对新公钥指纹。无法确认时请暂停安装。
 
 ## Live 便携模式（内存运行）
 

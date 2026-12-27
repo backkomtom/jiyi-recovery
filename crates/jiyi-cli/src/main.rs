@@ -20,8 +20,13 @@ fn main() {
         );
     }
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.len() == 1 && (args[0] == "--install-update" || args[0] == "--install-beta-update") {
-        if let Err(error) = update::install_authorized(args[0] == "--install-beta-update") {
+    let single_package = args.len() == 2 && args[1] == "--single-package";
+    if (args.len() == 1 || single_package)
+        && (args[0] == "--install-update" || args[0] == "--install-beta-update")
+    {
+        if let Err(error) =
+            update::install_authorized(args[0] == "--install-beta-update", single_package)
+        {
             eprintln!("辑佚  {error}");
             exit(
                 error

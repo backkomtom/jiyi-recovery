@@ -427,7 +427,7 @@ impl App {
                 }
             },
             JobDone::Install { result } => match result {
-                Ok(()) => {
+                Ok(update::InstallOutcome::Installed) => {
                     self.log(LogLevel::Info, "安装更新", "完成");
                     self.open_modal(ModalKind::Message(MessageDialog {
                         title: "安装完成".into(),
@@ -437,14 +437,32 @@ impl App {
                         open_dir: None,
                     }));
                 }
+                Ok(update::InstallOutcome::InstalledWithWarning(raw)) => {
+                    let body = self.error_text(
+                        "已确认新版安装完成，但系统安装过程返回异常。请退出并重新打开辑佚，查看系统包管理器日志。",
+                        &raw,
+                    );
+                    self.log(LogLevel::Warn, "安装更新", &body);
+                    self.open_modal(ModalKind::Message(MessageDialog {
+                        title: "新版已安装，系统有警告".into(),
+                        body,
+                        tone: Tone::Warning,
+                        icon: Icon::AlertTriangle,
+                        open_dir: None,
+                    }));
+                }
+                Err(e) if e.is::<update::VerificationError>() => {
+                    self.log(LogLevel::Error, "安装更新", &e.to_string());
+                    self.update_msg = Some(Err(e));
+                    self.open_modal(ModalKind::About);
+                }
                 Err(e) => {
-                    self.log_error("安装更新", "未完成", &e.to_string());
-                    if e.is::<update::VerificationError>() {
-                        self.update_msg = Some(Err(e));
-                        self.open_modal(ModalKind::About);
-                    } else {
-                        self.error_modal("安装未完成", &e.to_string());
-                    }
+                    let body = match e.downcast_ref::<update::InstallFailure>() {
+                        Some(failure) => self.error_text(failure.summary, &failure.detail),
+                        None => e.to_string(),
+                    };
+                    self.log(LogLevel::Error, "安装更新", &body);
+                    self.error_modal("安装未完成", &body);
                 }
             },
             JobDone::Health { result } => match result {

@@ -1,6 +1,6 @@
 # 辑佚数据恢复测试指南
 
-本指南适用于 `0.1.2`。从仓库根目录执行 Cargo 命令。自动化测试使用合成镜像、临时目录和离屏界面，可在 Linux 或 macOS 上运行。目标机验收需要相应架构的 Linux 环境。工具链、运行库和交叉编译步骤见[构建与发布](docs/BUILDING.md)。
+本指南适用于 `0.1.3`。从仓库根目录执行 Cargo 命令。自动化测试使用合成镜像、临时目录和离屏界面，可在 Linux 或 macOS 上运行。目标机验收需要相应架构的 Linux 环境。工具链、运行库和交叉编译步骤见[构建与发布](docs/BUILDING.md)。
 
 ## 运行工作区测试
 
@@ -90,8 +90,8 @@ JIYI_REDUCE_MOTION=1 cargo test --locked -p jiyi-ui --test interact -- --test-th
 本地检查已生成的文件时，以下示例采用 `dist/` 下的 x86_64 安装包。其他目标使用对应的实际文件名。`xtask inspect` 读取包结构和 ELF 头，签名检查按[签名与发布更新](docs/BUILDING.md#签名与发布更新)执行。
 
 ```sh
-cargo xtask inspect dist/jiyi-recovery_0.1.2-1_amd64.deb
-dpkg-deb -f dist/jiyi-recovery_0.1.2-1_amd64.deb Package Version Architecture Depends
+cargo xtask inspect dist/jiyi-recovery_0.1.3-1_amd64.deb
+dpkg-deb -f dist/jiyi-recovery_0.1.3-1_amd64.deb Package Version Architecture Depends
 cd dist
 sha256sum --check SHA256SUMS
 ```
@@ -110,7 +110,7 @@ jiyi-recover --version
 jiyi-recover accept-license
 ```
 
-两条版本命令应输出 `0.1.2`。阅读并同意协议后，执行 `jiyi-recover --agree self-test` 和 `jiyi-recover --live --agree self-test`。便携版在解压目录中执行 `./jiyi-live/start.sh --cli --agree self-test`。Linux 自检会核对引擎已知摘要及设备枚举，JSON 中 `passed` 应为 `true`，失败返回码为 6。对照 `arch` 和 `byte_order` 确认目标，另记录 `memory_available`、`index_budget` 与 `session_format`。MIPS64 两种字节序可能得到相同的 `uname -m`，需结合 `readelf` 和自检输出判断。
+两条版本命令应输出 `0.1.3`。阅读并同意协议后，执行 `jiyi-recover --agree self-test` 和 `jiyi-recover --live --agree self-test`。便携版在解压目录中执行 `./jiyi-live/start.sh --cli --agree self-test`。Linux 自检会核对引擎已知摘要及设备枚举，JSON 中 `passed` 应为 `true`，失败返回码为 6。对照 `arch` 和 `byte_order` 确认目标，另记录 `memory_available`、`index_budget` 与 `session_format`。MIPS64 两种字节序可能得到相同的 `uname -m`，需结合 `readelf` 和自检输出判断。
 
 ### 启动与设置
 
@@ -121,6 +121,8 @@ jiyi-recover accept-license
 3. **保存同意记录**。使用第 1 版同意记录升级时，应重新显示第 2 版协议与隐私政策，核对 Beta 风险、验证失败和责任限制的加粗提示。安装版另选“在本机记住同意”后应写入 `consent.json`，下次启动可跳过相同版本的协议和指引。Live 模式应重新确认协议。CLI 的 `--agree self-test` 仅对本次有效，安装模式下可用 `jiyi-recover accept-license --agree` 显式保存，再运行 `jiyi-recover self-test` 检查记录复用。
 4. **更新与反馈**　在安装版点击“检查更新”，检查仅请求元数据且不会写入 `updates.json`。确认默认只查稳定版，手动勾选 Beta 后可以选择更高版本的测试包，取消后清除候选，重启后恢复默认。模拟签名或摘要不符，检查更新停止且重新下载按钮打开项目发布页。仓库私有、响应无效或不可达时须显示检查失败。启用自动检查并保存后，检查配置仅包含格式标识与开关。关闭并保存应删除该文件。查看项目、作者、发布记录与 GitHub Issues 的链接。Live 模式暂停外部链接与更新设置写入。
 5. **发布通道**　检查 `dpkg-deb -f 文件名 X-Jiyi-Channel` 的结果为 1。同通道更新必须先通过签名与摘要核验。使用隔离的测试系统确认缺少通道的同名安装无法直接升级。
+6. **安装与依赖冲突**　在隔离系统里使用已签名的同通道升级包，先验证正常 APT 安装。模拟其他包依赖缺失，确认新旧两版架构和依赖相同时出现“仅更新辑佚”，取消后版本不变，确认后只升级辑佚。分别设置辑佚本身缺少依赖、依赖变化、锁定版本，确认不提供单包安装。在确认和授权之间修改条件，应停止单包安装。
+7. **安装反馈**　模拟 APT 安装前和配置完成后的钩子失败。前者应报告未完成，后者应提示已安装并显示警告。核对弹窗和日志中的原始诊断仅在开启原始异常信息后可见。
 
 ### 设备与恢复
 

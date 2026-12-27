@@ -194,7 +194,6 @@ impl Process {
     }
     // Wait for a system helper without blocking cancellation. The Process guard
     // kills and reaps on all early returns, before scoped pipe readers join.
-    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn wait_helper(mut self) -> Result<std::process::Output> {
         fn read_pipe(pipe: Option<impl Read>) -> Result<Vec<u8>> {
             let mut bytes = Vec::new();

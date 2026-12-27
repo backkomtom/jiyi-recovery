@@ -2392,6 +2392,27 @@ fn about_beta_opt_in_and_verification_recovery() {
 }
 
 #[test]
+fn installed_update_warning_respects_raw_error_preference() {
+    use jiyi_app::update::InstallOutcome;
+    use jiyi_ui::app::{JobDone, LogLevel, Tone};
+    for enabled in [false, true] {
+        let mut d = Driver::new(move |app| app.raw_errors = enabled);
+        let ctx = d.app().ctx.clone();
+        let result = Ok(InstallOutcome::InstalledWithWarning("/private/test".into()));
+        d.app_mut().finish_job(JobDone::Install { result }, &ctx);
+        let Some(ModalKind::Message(dialog)) = d.app().modal.as_ref().map(|m| &m.kind) else {
+            panic!("missing installation warning");
+        };
+        assert!(matches!(dialog.tone, Tone::Warning));
+        assert!(dialog.title.contains("已安装"));
+        assert_eq!(dialog.body.contains("/private/test"), enabled);
+        let log = d.app().logs.back().unwrap();
+        assert!(matches!(log.level, LogLevel::Warn));
+        assert_eq!(log.detail, dialog.body);
+    }
+}
+
+#[test]
 fn about_live_mode_leaves_online_actions_and_settings_inactive() {
     let mut d = Driver::new(|app| {
         app.live = true;

@@ -781,7 +781,7 @@ pub enum JobDone {
         auto: bool,
     },
     Install {
-        result: Result<()>,
+        result: Result<update::InstallOutcome>,
     },
     Health {
         result: Result<serde_json::Value>,
@@ -1206,7 +1206,7 @@ impl App {
     }
 
     /// 弹窗、内嵌错误和日志共用同一明文开关。摘要只能来自程序内置文案。
-    fn error_text(&self, summary: &str, raw: &str) -> String {
+    pub(crate) fn error_text(&self, summary: &str, raw: &str) -> String {
         if self.raw_errors && !raw.is_empty() {
             let original: String = core::clean(raw).chars().take(800).collect();
             return format!("{summary}｜原始异常：{original}");

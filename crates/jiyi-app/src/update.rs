@@ -1,5 +1,5 @@
 //! Updates are explicitly opted in. Verify against the installed public key
-//! before inspecting package metadata. Recheck in a private system directory before APT.
+//! before inspecting package metadata. Recheck in a private system directory before install.
 use super::*;
 #[path = "../../../packaging/deb.rs"]
 mod deb;
@@ -179,8 +179,190 @@ fn bytes(path: &Path, max: u64) -> Result<Vec<u8>> {
 pub struct Stage {
     folder: PathBuf,
     deb: PathBuf,
+    expected: String,
     pub version: String,
     beta: bool,
+    single_package: bool,
+}
+
+#[derive(Debug)]
+pub enum InstallOutcome {
+    Installed,
+    InstalledWithWarning(String),
+}
+
+#[derive(Debug)]
+pub struct InstallFailure {
+    pub summary: &'static str,
+    pub detail: String,
+}
+
+impl std::fmt::Display for InstallFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.summary)
+    }
+}
+impl std::error::Error for InstallFailure {}
+
+// APT can fail in a post-install hook after dpkg has configured the package.
+// Check the package database, since the running desktop still has its old version.
+fn package_status() -> Result<String> {
+    let output = capture(
+        Command::new("/usr/bin/dpkg-query").args([
+            "-W",
+            "-f=${Status} ${Version} ${X-Jiyi-Channel} ${Architecture}",
+            "jiyi-recovery",
+        ]),
+        4096,
+    )?;
+    Ok(String::from_utf8(output)?)
+}
+
+fn configured_package(status: &str) -> Option<(&str, &str)> {
+    let fields: Vec<_> = status.split_ascii_whitespace().collect();
+    match fields.as_slice() {
+        ["install" | "hold", "ok", "installed", version, "1", target] => Some((version, target)),
+        _ => None,
+    }
+}
+
+fn installer(executable: &str) -> Command {
+    let mut cmd = Command::new(executable);
+    cmd.env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null());
+    cmd
+}
+
+// APT checks the entire installed set even for a local upgrade. Only recognize
+// a pre-existing failure in other packages, never an error from an install attempt.
+fn unrelated_dependencies(check: &std::process::Output) -> bool {
+    let report = String::from_utf8_lossy(&check.stdout);
+    let errors = String::from_utf8_lossy(&check.stderr);
+    check.status.code() == Some(100)
+        && errors.contains("E: Unmet dependencies")
+        && report.contains("The following packages have unmet dependencies:")
+        && report.contains(" : Depends: ")
+        && !report.contains("jiyi-recovery")
+        && !errors.contains("jiyi-recovery")
+}
+
+fn single_package_allowed(deb: &Path) -> Result<bool> {
+    let check = engine::Process::spawn(
+        installer("/usr/bin/apt-get")
+            .args(["-s", "check"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )?
+    .wait_helper()?;
+    if !unrelated_dependencies(&check) {
+        return Ok(false);
+    }
+    let status = package_status()?;
+    if !status.starts_with("install ")
+        || !configured_package(&status).is_some_and(|(installed, _)| installed == deb_version())
+    {
+        return Ok(false);
+    }
+    // Compare both records using dpkg's field formatter, including architecture
+    // and negative relationships. A changed dependency set needs APT's resolver.
+    const FORMAT: &str = concat!(
+        "--showformat=${Architecture}\n${Depends}\n${Pre-Depends}\n${Recommends}\n",
+        "${Conflicts}\n${Breaks}\n${Replaces}\n${Provides}\n${Multi-Arch}\n${Essential}",
+    );
+    let installed = capture(
+        Command::new("/usr/bin/dpkg-query").args(["--show", FORMAT, "jiyi-recovery"]),
+        65536,
+    )?;
+    let candidate = capture(
+        Command::new("/usr/bin/dpkg-deb")
+            .args(["--show", FORMAT])
+            .arg(deb),
+        65536,
+    )?;
+    Ok(!installed.is_empty() && candidate == installed)
+}
+
+// Drain while writing the package to stdin. Retain only the final diagnostics,
+// even if the system installer emits more than a pipe buffer of warnings.
+fn diagnostic_tail(mut reader: impl Read) -> io::Result<String> {
+    let mut tail = Vec::new();
+    let mut chunk = [0; 4096];
+    loop {
+        let n = reader.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        tail.extend_from_slice(&chunk[..n]);
+        tail.drain(..tail.len().saturating_sub(chunk.len()));
+    }
+    let text = String::from_utf8_lossy(&tail);
+    let lines = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect::<Vec<_>>();
+    let message = lines.join(" · ");
+    let start = message
+        .char_indices()
+        .rev()
+        .nth(699)
+        .map_or(0, |(offset, _)| offset);
+    Ok(message[start..].to_owned())
+}
+
+fn install_result(
+    status: std::process::ExitStatus,
+    sent: io::Result<()>,
+    diagnostic: String,
+    installed: bool,
+) -> Result<InstallOutcome> {
+    match status.code() {
+        Some(code) if code == VerificationError::Signature as i32 => {
+            return Err(VerificationError::Signature.into())
+        }
+        Some(code) if code == VerificationError::Digest as i32 => {
+            return Err(VerificationError::Digest.into())
+        }
+        Some(126) => return Err("已取消安装授权。".into()),
+        Some(127) => return Err("系统未授予安装权限，请检查桌面认证代理。".into()),
+        _ => {}
+    }
+    let raw = match &sent {
+        Ok(()) => format!("{status} {diagnostic}"),
+        Err(error) => format!("{status} {error} {diagnostic}"),
+    };
+    if installed && sent.is_ok() {
+        return Ok(if status.success() {
+            InstallOutcome::Installed
+        } else {
+            InstallOutcome::InstalledWithWarning(raw)
+        });
+    }
+    let summary = if sent.is_err() {
+        "安装助手未完整接收更新文件，请重新检查更新。"
+    } else if status.success() {
+        "安装程序已退出，但未能确认目标版本已配置完成。请用 dpkg-query 核对安装状态。"
+    } else if diagnostic.contains("Could not get lock") || diagnostic.contains("is locked by") {
+        "系统包管理器正忙，请等待其他安装或更新完成后重试。"
+    } else if diagnostic.contains("No space left") || diagnostic.contains("enough free space") {
+        "系统安装空间不足，请检查系统分区和 /run 的剩余空间。"
+    } else if diagnostic
+        .to_ascii_lowercase()
+        .contains("unmet dependencies")
+        || diagnostic.contains("not installable")
+        || diagnostic.contains("dependency problems")
+    {
+        "系统有未满足的软件包依赖。请运行 apt-get -s check 查看涉及的软件包，或开启原始异常信息后重试。"
+    } else if diagnostic.contains("单包更新条件已变化") {
+        "单包更新条件已变化，请重新检查更新。"
+    } else {
+        "未能确认新版安装完成。请查看系统包管理器日志，或开启原始异常信息后重试。"
+    };
+    Err(InstallFailure {
+        summary,
+        detail: raw,
+    }
+    .into())
 }
 impl Drop for Stage {
     fn drop(&mut self) {
@@ -207,6 +389,10 @@ fn verify_package(meta: &str, name: &str, arch: &str, expected: &str) -> Result<
 }
 
 impl Stage {
+    pub fn single_package(&self) -> bool {
+        self.single_package
+    }
+
     fn new(
         name: &str,
         display_version: &str,
@@ -215,7 +401,9 @@ impl Stage {
         sums: Vec<u8>,
         sig: Vec<u8>,
     ) -> Result<Self> {
-        Self::verify_in(name, display_version, beta, data, sums, sig, update_dir)
+        let mut stage = Self::verify_in(name, display_version, beta, data, sums, sig, update_dir)?;
+        stage.single_package = single_package_allowed(&stage.deb).unwrap_or(false);
+        Ok(stage)
     }
     fn verify_in(
         name: &str,
@@ -240,9 +428,11 @@ impl Stage {
         let folder = directory()?;
         let stage = Self {
             deb: folder.join(name),
+            expected,
             folder,
             version: display_version.to_owned(),
             beta,
+            single_package: false,
         };
         let list = stage.folder.join("SHA256SUMS");
         let signature = stage.folder.join("SHA256SUMS.sig");
@@ -287,8 +477,8 @@ impl Stage {
                 ]),
             65536,
         )?)?;
-        verify_package(&meta, name, native_package()?.name, &expected)?;
-        if !compare_versions(&expected, "gt", &deb_version())? {
+        verify_package(&meta, name, native_package()?.name, &stage.expected)?;
+        if !compare_versions(&stage.expected, "gt", &deb_version())? {
             return Err("安装包版本须高于当前版本。".into());
         }
         Ok(stage)
@@ -296,7 +486,7 @@ impl Stage {
     /// Installation only accepts a stage created by Release::download. Rebuild a
     /// fresh verified copy before handing the package to the system installer.
     fn reverify(&self) -> Result<Self> {
-        Self::new(
+        Self::verify_in(
             self.deb
                 .file_name()
                 .and_then(|v| v.to_str())
@@ -306,9 +496,11 @@ impl Stage {
             bytes(&self.deb, PACKAGE_LIMIT)?,
             bytes(&self.folder.join("SHA256SUMS"), MIB)?,
             bytes(&self.folder.join("SHA256SUMS.sig"), 8192)?,
+            update_dir,
         )
     }
-    pub fn install(self) -> Result<()> {
+    pub fn install(self) -> Result<InstallOutcome> {
+        let single_package = self.single_package;
         let fresh = verification_result(self.reverify(), "更新副本复核失败，请重新检查更新。")?;
         drop(self);
         // pkexec inherits stdin. Pass bounded bytes, never a user-owned
@@ -321,47 +513,58 @@ impl Stage {
         let data = bytes(&fresh.deb, PACKAGE_LIMIT)?;
         let sums = bytes(&fresh.folder.join("SHA256SUMS"), MIB)?;
         let sig = bytes(&fresh.folder.join("SHA256SUMS.sig"), 8192)?;
-        let mut child = Command::new("/usr/bin/pkexec")
-            .args([
-                "--disable-internal-agent",
-                "/usr/lib/jiyi-recovery/jiyi-recover",
-                if fresh.beta {
-                    "--install-beta-update"
-                } else {
-                    "--install-update"
-                },
-            ])
+        let mut command = Command::new("/usr/bin/pkexec");
+        command.args([
+            "--disable-internal-agent",
+            "/usr/lib/jiyi-recovery/jiyi-recover",
+            if fresh.beta {
+                "--install-beta-update"
+            } else {
+                "--install-update"
+            },
+        ]);
+        if single_package {
+            command.arg("--single-package");
+        }
+        let mut child = command
             .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|_| "无法启动系统安装授权，请检查 pkexec 及其执行权限。")?;
-        let sent = (|| -> io::Result<()> {
-            let mut pipe = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
-            for field in [
+        let mut pipe = child.stdin.take().ok_or("无法向安装助手发送更新包。")?;
+        let stderr = child.stderr.take().ok_or("无法读取安装助手的错误信息。")?;
+        let (sent, diagnostic) = std::thread::scope(|scope| {
+            let reader = scope.spawn(move || diagnostic_tail(stderr));
+            let sent = [
                 name.as_bytes(),
                 fresh.version.as_bytes(),
                 &data,
                 &sums,
                 &sig,
-            ] {
+            ]
+            .into_iter()
+            .try_for_each(|field| {
                 pipe.write_all(&(field.len() as u64).to_le_bytes())?;
-                pipe.write_all(field)?;
-            }
-            Ok(())
-        })();
+                pipe.write_all(field)
+            });
+            drop(pipe);
+            (
+                sent,
+                reader
+                    .join()
+                    .ok()
+                    .and_then(io::Result::ok)
+                    .unwrap_or_default(),
+            )
+        });
         let status = child.wait()?;
-        match status.code() {
-            Some(0) => sent?,
-            Some(code) if code == VerificationError::Signature as i32 => {
-                return Err(VerificationError::Signature.into())
-            }
-            Some(code) if code == VerificationError::Digest as i32 => {
-                return Err(VerificationError::Digest.into())
-            }
-            Some(126) => return Err("已取消安装授权。".into()),
-            Some(127) => return Err("系统未授予安装权限，请检查桌面认证代理。".into()),
-            _ => return Err("系统安装未完成，请检查软件源、依赖和剩余空间。".into()),
-        }
-        Ok(())
+        let installed = package_status().is_ok_and(|record| {
+            configured_package(&record).is_some_and(|(version, arch)| {
+                version == fresh.expected && deb_filename(version, arch) == name
+            })
+        });
+        install_result(status, sent, diagnostic, installed)
     }
 }
 
@@ -379,8 +582,8 @@ fn read_field(input: &mut impl Read, max: u64) -> Result<Vec<u8>> {
 
 /// The installed CLI runs this action only after system authorization.
 /// Repeat every check on a root-owned, private snapshot, including the
-/// signed manifest and the installed version, before starting APT.
-pub fn install_authorized(beta: bool) -> Result<()> {
+/// signed manifest and the installed version, before starting the installer.
+pub fn install_authorized(beta: bool, single_package: bool) -> Result<()> {
     if unsafe { libc::geteuid() } != 0 {
         return Err("安装更新需要系统授权".into());
     }
@@ -396,13 +599,40 @@ pub fn install_authorized(beta: bool) -> Result<()> {
         read_field(&mut input, 8192)?,
         || private_dir(Path::new("/run"), "jiyi-update"),
     )?;
-    let status = Command::new("/usr/bin/apt-get")
-        .args(["install", "--no-remove", "-y"])
+    if single_package {
+        if !single_package_allowed(&stage.deb)? {
+            return Err("单包更新条件已变化，请重新检查更新。".into());
+        }
+        for simulate in [true, false] {
+            let mut dpkg = installer("/usr/bin/dpkg");
+            if simulate {
+                dpkg.arg("--no-act");
+            }
+            let status = dpkg
+                .args(["--refuse-downgrade", "--refuse-hold", "--install"])
+                .arg(&stage.deb)
+                .stdout(io::stderr())
+                .status()?;
+            if !status.success() {
+                return Err(format!("dpkg 返回 {status}").into());
+            }
+        }
+        return Ok(());
+    }
+    // APT writes the names of broken packages to stdout and the summary to stderr.
+    let status = installer("/usr/bin/apt-get")
+        .args([
+            "install",
+            "--no-remove",
+            "-y",
+            "-o",
+            "DPkg::Lock::Timeout=15",
+        ])
         .arg(&stage.deb)
-        .stdin(Stdio::null())
+        .stdout(io::stderr())
         .status()?;
     if !status.success() {
-        return Err("系统安装未完成".into());
+        return Err(format!("APT 安装进程返回 {status}").into());
     }
     Ok(())
 }
@@ -473,12 +703,20 @@ pub fn online(include_beta: bool) -> Result<Option<Release>> {
     let arch = native_package()
         .map_err(|_| "无法识别本机软件包架构，请检查 dpkg。")?
         .name;
+    let running = deb_version();
+    if let Ok(record) = package_status() {
+        if let Some((installed, _)) = configured_package(&record) {
+            if compare_versions(installed, "gt", &running)? {
+                return Err("本机已安装更高版本，请退出并重新打开辑佚。".into());
+            }
+        }
+    }
     let v: Value = serde_json::from_slice(&fetch(Request::Releases { include_beta }, 4 * MIB)?)
         .map_err(|_| "无法解析 GitHub 发布记录，请稍后重试。")?;
     best_release(
         release_records(&v, include_beta)?,
         arch,
-        &deb_version(),
+        &running,
         include_beta,
         compare_versions,
     )
@@ -715,6 +953,89 @@ mod tests {
     }
 
     #[test]
+    fn installed_package_requires_configured_state_and_channel() {
+        assert_eq!(
+            configured_package("install ok installed 0.1.2-1 1 amd64"),
+            Some(("0.1.2-1", "amd64"))
+        );
+        for status in [
+            "install ok unpacked 0.1.2-1 1 amd64",
+            "install ok half-configured 0.1.2-1 1 amd64",
+            "install reinstreq installed 0.1.2-1 1 amd64",
+            "install ok installed 0.1.2-1 2 amd64",
+            "install ok installed 0.1.2-1  amd64",
+        ] {
+            assert_eq!(configured_package(status), None);
+        }
+    }
+
+    #[test]
+    fn single_package_requires_an_unrelated_apt_check_failure() {
+        use std::os::unix::process::ExitStatusExt;
+        let mut check = std::process::Output {
+            status: std::process::ExitStatus::from_raw(100 << 8),
+            stdout: b"The following packages have unmet dependencies:\n huibiao : Depends: libgcc-s1 but it is not installable\n".to_vec(),
+            stderr: b"E: Unmet dependencies. Try 'apt --fix-broken install'".to_vec(),
+        };
+        assert!(unrelated_dependencies(&check));
+        check
+            .stdout
+            .extend_from_slice(b" jiyi-recovery : Depends: libgl1\n");
+        assert!(!unrelated_dependencies(&check));
+        check.stdout.clear();
+        assert!(!unrelated_dependencies(&check));
+        let error = install_result(
+            check.status,
+            Ok(()),
+            String::from_utf8(check.stderr).unwrap(),
+            false,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("apt-get -s check"));
+    }
+
+    #[test]
+    fn install_checks_dpkg_even_after_helper_exit() {
+        use std::os::unix::process::ExitStatusExt;
+        let exit = |code| std::process::ExitStatus::from_raw(code << 8);
+        let result =
+            |code, installed| install_result(exit(code), Ok(()), "post-install".into(), installed);
+        assert!(matches!(result(0, true), Ok(InstallOutcome::Installed)));
+        assert!(
+            matches!(result(1, true), Ok(InstallOutcome::InstalledWithWarning(raw)) if raw.contains("post-install"))
+        );
+        assert!(result(0, false).is_err());
+        assert!(result(1, false).is_err());
+        for code in [126, 127] {
+            assert!(result(code, true).is_err());
+        }
+        for error in [VerificationError::Signature, VerificationError::Digest] {
+            assert_eq!(
+                result(error as i32, true).unwrap_err().downcast_ref(),
+                Some(&error)
+            );
+        }
+    }
+
+    #[test]
+    fn installer_diagnostics_are_bounded_and_private() -> Result<()> {
+        use std::os::unix::process::ExitStatusExt;
+        let text = format!("{}Could not get lock /private/test", "x".repeat(100_000));
+        let tail = diagnostic_tail(text.as_bytes())?;
+        assert!(tail.len() <= 700);
+        let error = install_result(std::process::ExitStatus::from_raw(256), Ok(()), tail, false)
+            .unwrap_err();
+        assert!(error.to_string().contains("正忙"));
+        assert!(!error.to_string().contains("/private/test"));
+        assert!(error
+            .downcast_ref::<InstallFailure>()
+            .unwrap()
+            .detail
+            .contains("/private/test"));
+        Ok(())
+    }
+
+    #[test]
     fn update_stream_rejects_truncated_or_oversized_fields() {
         let mut data = Vec::from(3u64.to_le_bytes());
         data.extend_from_slice(b"abc");
@@ -732,19 +1053,20 @@ mod tests {
             assert_eq!(chosen.version, "0.1.0");
         }
         assert!(best_release(&records, "amd64", "0.1.0-1", false, compare_versions)?.is_none());
-        let patch = [release("v0.1.2", "jiyi-recovery_0.1.2-1_amd64.deb")];
+        let patch = [release("v0.1.3", "jiyi-recovery_0.1.3-1_amd64.deb")];
         for old in [
             "0.1.0~beta1-1",
             "0.1.0~beta2-1",
             "0.1.0-1",
             "0.1.1-1",
-            "0.1.2~beta1-1",
+            "0.1.2-1",
+            "0.1.3~beta1-1",
         ] {
             let chosen =
                 best_release(&patch, "amd64", old, old.contains('~'), compare_versions)?.unwrap();
-            assert_eq!(chosen.version, "0.1.2");
+            assert_eq!(chosen.version, "0.1.3");
         }
-        assert!(best_release(&patch, "amd64", "0.1.2-1", false, compare_versions)?.is_none());
+        assert!(best_release(&patch, "amd64", "0.1.3-1", false, compare_versions)?.is_none());
         Ok(())
     }
     #[test]

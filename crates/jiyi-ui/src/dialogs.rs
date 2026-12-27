@@ -1690,8 +1690,16 @@ impl App {
                 cx.pal.warning,
             );
         }
+        let install_label = if verified.single_package() {
+            body_text(ui, cx.pal,
+                "APT 检测到其他软件包缺少依赖。辑佚新旧版本的依赖相同，可用 dpkg 仅更新辑佚。其他软件包的依赖问题仍需单独处理。",
+                13.0, cx.pal.warning);
+            "仅更新辑佚"
+        } else {
+            "安装更新"
+        };
         body_text(ui, cx.pal,
-            "签名、摘要和安装包信息已通过核验。请先保存需要的会话。点击安装后将再次核验并请求系统授权，关闭此窗口会清理下载的副本。",
+            "签名、摘要和安装包信息已通过核验。请先保存需要的会话。确认后将再次核验并请求系统授权，关闭此窗口会清理下载的副本。",
             13.0, cx.pal.text_soft);
         ui.add_space(16.0);
         row(ui, 8.0, |ui| {
@@ -1699,7 +1707,7 @@ impl App {
                 self.close_modal();
             }
             right_aligned(ui, |ui| {
-                if Btn::primary("安装更新")
+                if Btn::primary(install_label)
                     .icon(Icon::Download)
                     .enabled(!self.live && !self.busy())
                     .height(38.0)

@@ -5,7 +5,8 @@ use jiyi_app::{
     engine, field, files, human, preview, running, wps, Hit, Result, Session, Source, Target,
 };
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::process::{Command, Stdio};
 
 /// 相关版本匹配结果行。
 #[derive(Clone)]
@@ -300,22 +301,81 @@ pub fn decode_preview_image(data: &[u8]) -> Option<image::RgbaImage> {
     Some(img.to_rgba8())
 }
 
-/// 打开本地目录（Linux 使用 xdg-open，macOS 使用 open）。
+/// 在后台线程调用，等待文件管理器应答时不阻塞界面。
 pub fn open_directory(path: &Path) -> Result<()> {
-    let path = PathBuf::from(path);
+    let path = std::path::absolute(path)?;
+    if !path.metadata()?.is_dir() {
+        return Err("目标不是目录".into());
+    }
     #[cfg(target_os = "macos")]
-    let mut cmd = std::process::Command::new("open");
+    return run_opener(Command::new("open").arg(path));
     #[cfg(not(target_os = "macos"))]
-    let mut cmd = std::process::Command::new("xdg-open");
-    cmd.arg(&path);
-    let mut child = cmd
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
+    {
+        let ukui = [
+            "XDG_CURRENT_DESKTOP",
+            "XDG_SESSION_DESKTOP",
+            "DESKTOP_SESSION",
+        ]
+        .iter()
+        .filter_map(|key| std::env::var(key).ok())
+        .any(|session| is_ukui(&session));
+        open_linux_directory(&path, ukui, run_opener)
+    }
+}
+
+fn run_opener(cmd: &mut Command) -> Result<()> {
+    let status = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if !status.success() {
+        return Err(format!("{} {status}", cmd.get_program().to_string_lossy()).into());
+    }
     Ok(())
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn is_ukui(session: &str) -> bool {
+    session
+        .split([':', '/', '-', '.'])
+        .any(|part| part.eq_ignore_ascii_case("ukui") || part.eq_ignore_ascii_case("kylin"))
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn open_linux_directory(
+    path: &Path,
+    ukui: bool,
+    mut run: impl FnMut(&mut Command) -> Result<()>,
+) -> Result<()> {
+    use percent_encoding::{percent_encode, NON_ALPHANUMERIC};
+    use std::os::unix::ffi::OsStrExt;
+
+    // 部分麒麟桌面把 inode/directory 关联到了磁盘占用分析器。
+    if ukui && run(Command::new("peony").arg(path)).is_ok() {
+        return Ok(());
+    }
+
+    // ShowFolders 接受 URI 数组。保留路径分隔符，编码逗号等 dbus-send 分隔符。
+    const ESCAPES: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC.remove(b'/');
+    let encoded = percent_encode(path.as_os_str().as_bytes(), ESCAPES);
+    let mut request = Command::new("dbus-send");
+    request.args([
+        "--session",
+        "--print-reply",
+        "--reply-timeout=3000",
+        "--dest=org.freedesktop.FileManager1",
+        "/org/freedesktop/FileManager1",
+        "org.freedesktop.FileManager1.ShowFolders",
+        &format!("array:string:file://{encoded}"),
+        "string:",
+    ]);
+    if run(&mut request).is_ok() {
+        return Ok(());
+    }
+    // 旧版麒麟使用 Caja，避免再次经过有问题的目录关联。
+    let fallback = if ukui { "caja" } else { "xdg-open" };
+    run(Command::new(fallback).arg(path))
 }
 
 /// 用内核平台标识构建目标，架构由调用方另列。
@@ -377,6 +437,52 @@ pub fn package_versions() -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ukui_opens_the_directory_directly_in_peony() {
+        for session in [
+            "UKUI",
+            "X-UKUI:GNOME",
+            "/usr/share/xsessions/ukui.desktop",
+            "kylin",
+        ] {
+            assert!(is_ukui(session));
+        }
+        assert!(!is_ukui("GNOME:GNOME-Classic"));
+        let path = Path::new("/tmp/恢复 #1, 100%");
+        let mut calls = vec![];
+        open_linux_directory(path, true, |cmd| {
+            calls.push(cmd.get_program().to_owned());
+            assert!(cmd.get_args().eq([path.as_os_str()]));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(calls, ["peony"]);
+    }
+
+    #[test]
+    fn directory_fallback_requests_one_folder_and_avoids_ukui_mime_association() {
+        let path = Path::new("/tmp/中 #1, 100%");
+        for (ukui, expected) in [
+            (true, vec!["peony", "dbus-send", "caja"]),
+            (false, vec!["dbus-send", "xdg-open"]),
+        ] {
+            let mut calls = vec![];
+            let result = open_linux_directory(path, ukui, |cmd| {
+                calls.push(cmd.get_program().to_owned());
+                if cmd.get_program() == "dbus-send" {
+                    assert!(cmd.get_args().skip(5).eq([
+                        "org.freedesktop.FileManager1.ShowFolders",
+                        "array:string:file:///tmp/%E4%B8%AD%20%231%2C%20100%25",
+                        "string:",
+                    ]));
+                }
+                Err("模拟启动失败".into())
+            });
+            assert!(result.is_err());
+            assert_eq!(calls, expected);
+        }
+    }
 
     #[test]
     fn preview_accepts_supported_images_and_bounds_untrusted_dimensions() {

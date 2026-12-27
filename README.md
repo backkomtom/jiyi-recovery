@@ -32,7 +32,9 @@
   <img src="https://img.shields.io/badge/实现-Rust-yellow" alt="实现语言">
 </p>
 
-> ⚠️ **当前版本 `v0.1.4`**，改进全量深扫提前停止后的目录找回，修复 WPS 毫秒时间戳备份的同名分组。 [查看发布记录](https://github.com/backkomtom/jiyi-recovery/releases/latest)。恢复前请先停止向来源磁盘写入；重要数据请提前备份。
+> **[下载 v0.1.5-Beta-1 测试版](https://github.com/backkomtom/jiyi-recovery/releases/tag/v0.1.5-Beta-1)** · 修复麒麟 UKUI 桌面点击“打开目录”时误启动磁盘占用分析器的问题。安装版用户可在“关于”中勾选包含 Beta 测试版后检查更新。
+
+> ⚠️ **当前稳定版 `v0.1.4`**，改进全量深扫提前停止后的目录找回，修复 WPS 毫秒时间戳备份的同名分组。 [查看发布记录](https://github.com/backkomtom/jiyi-recovery/releases/latest)。恢复前请先停止向来源磁盘写入；重要数据请提前备份。
 
 ---
 

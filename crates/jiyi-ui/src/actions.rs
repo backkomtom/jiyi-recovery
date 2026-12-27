@@ -1322,11 +1322,7 @@ pub fn verify_action(app: &mut App, act: VerifyAct) {
             };
             start_verify_run(app, path, plan);
         }
-        VerifyAct::OpenDir(dir) => {
-            if let Err(e) = ops::open_directory(&dir) {
-                app.error_with_event("无法打开目录", e);
-            }
-        }
+        VerifyAct::OpenDir(dir) => app.open_directory(dir),
     }
 }
 

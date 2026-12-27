@@ -938,6 +938,7 @@ pub struct App {
     pub remember_consent: bool,
     pub toasts: Vec<Toast>,
     pub next_toast: u64,
+    directory_errors: (mpsc::Sender<String>, Receiver<String>),
     pub log_open: bool,
     pub log_anim: Tween,
     pub log_level: usize,
@@ -1144,6 +1145,7 @@ impl App {
             remember_consent: false,
             toasts: Vec::new(),
             next_toast: 0,
+            directory_errors: mpsc::channel(),
             log_open: false,
             log_anim: Tween::new(0.0, t),
             log_level: 0,
@@ -1260,6 +1262,17 @@ impl App {
         let detail = self.error_detail(e);
         self.log(LogLevel::Error, event, &detail);
         self.error_modal(event, &detail);
+    }
+
+    pub(crate) fn open_directory(&self, path: PathBuf) {
+        let errors = self.directory_errors.0.clone();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            if let Err(error) = ops::open_directory(&path) {
+                let _ = errors.send(error.to_string());
+                ctx.request_repaint();
+            }
+        });
     }
 
     pub fn toast(&mut self, tone: Tone, text: impl Into<String>) {
@@ -2851,6 +2864,11 @@ impl App {
             return;
         }
         self.poll_instance(ctx);
+        while let Ok(error) = self.directory_errors.1.try_recv() {
+            let message = "无法打开目录，请在文件管理器中手动查看。";
+            self.log_error("打开目录", message, &error);
+            self.toast(Tone::Warning, message);
+        }
         if !self.confirming_exit() {
             self.poll_job(ctx);
         }

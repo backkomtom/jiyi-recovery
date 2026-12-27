@@ -1070,6 +1070,23 @@ mod tests {
         assert!(best_release(&patch, "amd64", "0.1.4-1", false, compare_versions)?.is_none());
         Ok(())
     }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn beta_upgrade_requires_opt_in_and_precedes_the_stable_package() -> Result<()> {
+        let mut beta = release("v0.1.5-Beta-1", "jiyi-recovery_0.1.5.beta1-1_amd64.deb");
+        beta["prerelease"] = json!(true);
+        let records = [beta, release("v0.1.4", "jiyi-recovery_0.1.4-1_amd64.deb")];
+        assert!(best_release(&records, "amd64", "0.1.4-1", false, compare_versions)?.is_none());
+        let chosen = best_release(&records, "amd64", "0.1.4-1", true, compare_versions)?.unwrap();
+        assert!(chosen.beta);
+        assert_eq!(chosen.version, "0.1.5-Beta-1");
+        let stable = [release("v0.1.5", "jiyi-recovery_0.1.5-1_amd64.deb")];
+        let next =
+            best_release(&stable, "amd64", "0.1.5~beta1-1", false, compare_versions)?.unwrap();
+        assert_eq!(next.version, "0.1.5");
+        Ok(())
+    }
+
     #[test]
     fn release_tag_matches_the_package_builder() {
         let tag = format!("v{VERSION}");

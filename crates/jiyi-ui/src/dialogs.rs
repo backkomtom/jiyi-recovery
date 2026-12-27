@@ -515,7 +515,7 @@ impl App {
                         {
                             self.close_modal();
                         }
-                        if let Some(dir) = d.open_dir.clone() {
+                        if let Some(dir) = &d.open_dir {
                             if Btn::secondary("打开目录")
                                 .icon(Icon::External)
                                 .height(38.0)
@@ -524,7 +524,7 @@ impl App {
                                 .show(ui, cx)
                                 .clicked()
                             {
-                                let _ = ops::open_directory(&dir);
+                                self.open_directory(dir.clone());
                             }
                         }
                     });
@@ -1430,7 +1430,7 @@ impl App {
             });
         });
         if open_dir {
-            let _ = ops::open_directory(std::path::Path::new(&directory));
+            self.open_directory(PathBuf::from(&directory));
         }
         if only_failed {
             if let Some(s) = self.session.as_mut() {
@@ -1509,7 +1509,7 @@ impl App {
                     .clicked()
                 {
                     if let Some(dir) = path.parent() {
-                        let _ = ops::open_directory(dir);
+                        self.open_directory(dir.to_path_buf());
                     }
                 }
             });

@@ -1,6 +1,6 @@
 # 辑佚数据恢复测试指南
 
-本指南适用于 `0.1.4`。从仓库根目录执行 Cargo 命令。自动化测试使用合成镜像、临时目录和离屏界面，可在 Linux 或 macOS 上运行。目标机验收需要相应架构的 Linux 环境。工具链、运行库和交叉编译步骤见[构建与发布](docs/BUILDING.md)。
+本指南适用于 `0.1.5-Beta-1`。从仓库根目录执行 Cargo 命令。自动化测试使用合成镜像、临时目录和离屏界面，可在 Linux 或 macOS 上运行。目标机验收需要相应架构的 Linux 环境。工具链、运行库和交叉编译步骤见[构建与发布](docs/BUILDING.md)。
 
 ## 运行工作区测试
 
@@ -90,8 +90,8 @@ JIYI_REDUCE_MOTION=1 cargo test --locked -p jiyi-ui --test interact -- --test-th
 本地检查已生成的文件时，以下示例采用 `dist/` 下的 x86_64 安装包。其他目标使用对应的实际文件名。`xtask inspect` 读取包结构和 ELF 头，签名检查按[签名与发布更新](docs/BUILDING.md#签名与发布更新)执行。
 
 ```sh
-cargo xtask inspect dist/jiyi-recovery_0.1.4-1_amd64.deb
-dpkg-deb -f dist/jiyi-recovery_0.1.4-1_amd64.deb Package Version Architecture Depends
+cargo xtask inspect dist/jiyi-recovery_0.1.5.beta1-1_amd64.deb
+dpkg-deb -f dist/jiyi-recovery_0.1.5.beta1-1_amd64.deb Package Version Architecture Depends
 cd dist
 sha256sum --check SHA256SUMS
 ```
@@ -110,7 +110,7 @@ jiyi-recover --version
 jiyi-recover accept-license
 ```
 
-两条版本命令应输出 `0.1.4`。阅读并同意协议后，执行 `jiyi-recover --agree self-test` 和 `jiyi-recover --live --agree self-test`。便携版在解压目录中执行 `./jiyi-live/start.sh --cli --agree self-test`。Linux 自检会核对引擎已知摘要及设备枚举，JSON 中 `passed` 应为 `true`，失败返回码为 6。对照 `arch` 和 `byte_order` 确认目标，另记录 `memory_available`、`index_budget` 与 `session_format`。MIPS64 两种字节序可能得到相同的 `uname -m`，需结合 `readelf` 和自检输出判断。
+两条版本命令应输出 `0.1.5-Beta-1`。阅读并同意协议后，执行 `jiyi-recover --agree self-test` 和 `jiyi-recover --live --agree self-test`。便携版在解压目录中执行 `./jiyi-live/start.sh --cli --agree self-test`。Linux 自检会核对引擎已知摘要及设备枚举，JSON 中 `passed` 应为 `true`，失败返回码为 6。对照 `arch` 和 `byte_order` 确认目标，另记录 `memory_available`、`index_budget` 与 `session_format`。MIPS64 两种字节序可能得到相同的 `uname -m`，需结合 `readelf` 和自检输出判断。
 
 ### 启动与设置
 
@@ -128,7 +128,7 @@ jiyi-recover accept-license
 
 1. **启动和输入**。在可用的 X11、Wayland 会话中分别启动桌面，检查协议、引导、缩放、中文输入、文件选择与弹层关闭。用 `LIBGL_ALWAYS_SOFTWARE=1 jiyi-recovery` 检查软件渲染和静态交互。
 2. **镜像扫描**。用含现存、已删和状态未知样本的镜像扫描，在任务页查看实时结果，暂停后继续。确认默认隐藏已确认现存的记录，打开“包含现存文件”或选择“全部结果”后与 CLI 默认列表和 `manifest.json` 的 `candidates` 数组核对。保存 `.jiyi` 文件，重启后用同一镜像载入，比较候选数量、历史名称、预览和勾选。重复保存到原路径应保留已有会话。
-3. **导出和核验**。选择另一块物理磁盘上的目录恢复样本，核对 `report.html`、`manifest.json` 与副本内容。在校验页载入该清单，再改动一份测试副本并复查，确认能定位异常。仅导出报告时另查 `directory.html`。
+3. **导出和核验**。选择另一块物理磁盘上的目录恢复样本，核对 `report.html`、`manifest.json` 与副本内容。在校验页载入该清单，再改动一份测试副本并复查，确认能定位异常。仅导出报告时另查 `directory.html`。在麒麟 UKUI 桌面点击“打开目录”，确认文件管理器显示对应的恢复目录，核对含中文、空格和逗号的路径。
 4. **授权与介质**。使用专用测试盘，先取消一次授权再重新选择，核对设备容量、只读确认和同盘提示。分别检查安装版助手和便携版 UDisks2 路径。若设备支持 SMART 且已安装 `smartmontools`，查看健康信息。容错镜像需检查中断后的进度记录、续传和回读结果。
 5. **备份和日志**。用样本目录检查 WPS 分组、版本对比与另存。确认原始异常记录默认关闭，手动启用需确认，重启后恢复默认。内存模式下退出后核对临时工作区已清理，保存在外部目录的会话和恢复文件仍可打开。
 

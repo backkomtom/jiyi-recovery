@@ -18,7 +18,7 @@ pub fn take_view(args: &mut Vec<String>) -> Result<Option<View>> {
     };
     let in_place = match args.get(1).ok_or("缺少操作")?.as_str() {
         "image-copy" | "image-verify" => index == 3,
-        "assess" | "copy-ranges" | "verify-ranges" | "rescue-copy" => index == 4,
+        "assess" | "copy-ranges" | "verify-ranges" | "rescue-copy" | "rebuild-video" => index == 4,
         "luks-unlock" | "bitlocker-unlock" | "names" | "link" | "link-free" => index == 6,
         "free" | "deep" => (5..=8).contains(&index) && index + 1 == args.len(),
         "quick" | "quick-encoded" | "fragments" | "md-info" | "bitlocker-info" | "luks-info"

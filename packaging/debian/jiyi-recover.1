@@ -1,4 +1,4 @@
-.TH JIYI-RECOVER 1 "2026-12-28" "辑佚数据恢复 0.1.6"
+.TH JIYI-RECOVER 1 "2026-12-28" "辑佚数据恢复 0.2.0"
 .SH NAME
 jiyi-recover \- read-only file recovery and imaging
 .SH SYNOPSIS
@@ -9,7 +9,7 @@ jiyi-recover \- read-only file recovery and imaging
 .RI [ arguments ]
 .PP
 Commands include accept-license, self-test, gap-map, devices, image, formats,
-partitions, scan, list, preview, recover, report, verify, wps, lvm-list,
+partitions, scan, list, preview, recover, rebuild-video, report, verify, wps, lvm-list,
 md-info, luks-info and bitlocker-info.
 Use \-\-help for command options or \-\-version for the installed version.
 .SH CONSENT
@@ -152,13 +152,26 @@ inodes need manual review.
 Multiple names can survive a move or rename. Review alternatives in the GUI.
 .SH FRAGMENT SEARCH
 Use \-\-fragments with \-\-resume and a fresh \-s output file after a
-whole-source deep scan. The engine searches forward runs aligned to 4096
-bytes. PNG and small ZIP searches use an 8 MiB window.
-Central-directory guided ZIP and Office searches use up to 96 MiB and
-16 runs. Selected H.264 and H.265 MP4, MOV and M4V clips use up to
-128 MiB, 16 MiB displacement and 16 runs.
-Verify playback of recovered videos. Save the session on interruption to
-resume this search independently of the main scan.
+whole-source deep scan finishes or is stopped by the user. Fragment search
+checks the entire source and keeps the original deep scan checkpoint.
+The engine searches for block-aligned runs in
+PNG, Ogg, ZIP/Office, baseline JPEG and supported video containers.
+Indexed AVC/HEVC and AVI recordings share a location pass. Inspect grade D
+alternatives and uncertain byte ranges. A matching export digest alone
+cannot establish that a particular assembly is the original recording.
+Save the session on interruption to resume at the last complete window.
+.PP
+List recordings eligible for a new index, then select a rebuild number.
+This creates a separate MP4 and verification manifest. Interleaved mono
+or stereo AAC-LC is retained when frame boundaries and timing agree.
+Check A/V sync, frame order and duration. Unconfirmed audio is omitted.
+If the stream lacks timing, the fallback is silent video at 30 fps.
+Use \-\-fps 25/1 to override it. If codec parameters are missing, specify
+\-\-reference OFFSET:LENGTH for a matching moov on the same source, in bytes.
+.nf
+jiyi-recover \-\-agree rebuild-video disk.img \-s joined.jiyi
+jiyi-recover \-\-agree rebuild-video disk.img \-s joined.jiyi 1 \-o /media/backup
+.fi
 .SH VIRTUAL DISKS AND ARRAYS
 Use the native desktop image picker or RAID setup page. Both the desktop
 and the CLI support raw images, standalone VHD, VHDX, VDI and selected

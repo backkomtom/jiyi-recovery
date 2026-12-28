@@ -2,6 +2,7 @@
 
 use super::*;
 use jiyi_app::ScanStage;
+use jiyi_core::VideoPhase;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]
@@ -12,6 +13,7 @@ struct ProgressTrack {
     tween: Tween,
     speed_started: f64,
     speed_ready: bool,
+    video_phase: Option<VideoPhase>,
 }
 
 impl ProgressTrack {
@@ -23,6 +25,7 @@ impl ProgressTrack {
             tween: Tween::new(Self::fraction(position, total), time),
             speed_started: 0.0,
             speed_ready: false,
+            video_phase: None,
         }
     }
 
@@ -173,7 +176,15 @@ pub fn task_page(app: &mut App, ui: &mut Ui, cx: &Cx, live_snap: Option<core::li
         if track.job != job.started {
             *track = fresh();
         }
-        let changed = total != track.total || pos < track.position;
+        let phase = match stage {
+            ScanStage::Video(video) => Some(video.phase),
+            _ => None,
+        };
+        let changed = total != track.total || pos < track.position || phase != track.video_phase;
+        if phase != track.video_phase {
+            track.video_phase = phase;
+            track.tween = Tween::new(ProgressTrack::fraction(pos, total), time);
+        }
         let progress = track.update(pos, total, time, moving);
         if !scan {
             return (progress, false, None);
@@ -195,7 +206,11 @@ pub fn task_page(app: &mut App, ui: &mut Ui, cx: &Cx, live_snap: Option<core::li
             track.speed_ready = false;
         }
         let interval = now_i.saturating_duration_since(app.speed_at);
-        if running && total > 0 && interval >= Duration::from_millis(250) {
+        // Large video units can take several frames to finish on a slow disk.
+        // Keep the full sampling interval for the next update.
+        let awaiting_unit =
+            phase.is_some() && pos == app.speed_last_pos && interval < Duration::from_secs(2);
+        if running && total > 0 && !awaiting_unit && interval >= Duration::from_millis(250) {
             let delta = pos.saturating_sub(app.speed_last_pos);
             app.speed_now = delta as f32 / interval.as_secs_f32();
             app.speed_at = now_i;
@@ -265,6 +280,15 @@ pub fn task_page(app: &mut App, ui: &mut Ui, cx: &Cx, live_snap: Option<core::li
         }
         ui.add_space(24.0);
         let (captions, values): ([&str; 4], [String; 4]) = match (stage, visual) {
+            (ScanStage::Video(_), _) => (
+                ["主扫描进度", "本阶段已处理", "本阶段总量", "已用时间"],
+                [
+                    format!("{:.1}%", ProgressTrack::fraction(position, bound) * 100.0),
+                    human(pos),
+                    human(total),
+                    hms(elapsed),
+                ],
+            ),
             (ScanStage::Names(names) | ScanStage::Directories(names), _) => (
                 ["当前卷", "卷内位置", "已核对记录", "已用时间"],
                 [
@@ -576,7 +600,14 @@ fn task_header(
     );
     overlay_ui(ui, title, Layout::left_to_right(Align::Center), |ui| {
         let reserve = if state.is_some() { 132.0 } else { 0.0 };
-        let label = if matches!(stage, ScanStage::Directories(_)) {
+        let label = if let ScanStage::Video(video) = stage {
+            match video.phase {
+                VideoPhase::Index => "碎片重组 · 查找索引和记录",
+                VideoPhase::Locate => "视频重组 · 全盘定位片段",
+                VideoPhase::Compare => "视频重组 · 比对片段与断点",
+                VideoPhase::Validate => "视频重组 · 核对候选内容",
+            }
+        } else if matches!(stage, ScanStage::Directories(_)) {
             "深度扫描 · 先查找目录记录"
         } else if matches!(stage, ScanStage::Names(_)) && job.visual == JobVisual::Scan {
             "补找原名与目录"
@@ -793,5 +824,11 @@ mod tests {
         assert_eq!(track.update(position, total, 1.4, true), None);
         assert_eq!(track.update(25, 100, 1.5, true), Some(0.25));
         assert_eq!(ScanStage::Main.processed_range(350, 500, 200), (150, 300));
+        let nested = ScanStage::Video(jiyi_core::VideoProgress {
+            phase: VideoPhase::Locate,
+            processed: 30,
+            total: 100,
+        });
+        assert_eq!(nested.processed_range(450, 500, 0), (30, 100));
     }
 }

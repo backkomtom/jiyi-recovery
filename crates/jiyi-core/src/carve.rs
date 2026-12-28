@@ -725,6 +725,11 @@ fn probe(
     }
     let h = &window[..max.min(512)];
     match sig {
+        trash::HEADER => {
+            let bytes = src.read(p, max.min(trash::MAX_SIZE)).ok()?;
+            let record = trash::carve(&bytes)?;
+            return partial("trashinfo", record.length, &record.description());
+        }
         b"\x47\x40\x00" | b"\x47\x40\x11" => {
             if matches!(h.get(4..7), Some(b"\x47\x40\x00" | b"\x47\x40\x11"))
                 && h.get(196) == Some(&0x47)
@@ -1066,15 +1071,7 @@ fn probe(
                             .sum::<usize>();
                     if last {
                         let packet = &b[27 + b[26] as usize..];
-                        let kind = if packet.starts_with(b"OpusHead") {
-                            "opus"
-                        } else if packet.starts_with(b"Speex   ") {
-                            "spx"
-                        } else if packet.starts_with(b"\x80theora") {
-                            "ogv"
-                        } else {
-                            "ogg"
-                        };
+                        let kind = reassembly::chain::ogg_kind(packet);
                         end = hit(kind, i, "Ogg 页表及末页");
                         break;
                     }

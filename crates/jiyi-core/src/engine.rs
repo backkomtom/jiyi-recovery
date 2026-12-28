@@ -9,9 +9,15 @@ pub(crate) struct Source {
     pub(crate) file: disk::Disk,
     pub(crate) size: usize,
     pub(crate) base: usize,
+    /// Offset of this view in the coordinates of the caller.
+    pub(crate) origin: usize,
     pub(crate) budget: Budget,
+    /// Blocks that failed to read. Scans see zeros there and must not offer them.
+    bad: std::cell::RefCell<std::collections::BTreeSet<usize>>,
     #[cfg(test)]
-    output: std::cell::RefCell<Vec<serde_json::Value>>,
+    pub(crate) faults: std::cell::RefCell<Vec<std::ops::Range<usize>>>,
+    #[cfg(test)]
+    pub(crate) output: std::cell::RefCell<Vec<serde_json::Value>>,
 }
 
 impl Source {
@@ -20,7 +26,11 @@ impl Source {
             file,
             base,
             size,
+            origin: 0,
             budget: Budget::new(size),
+            bad: std::cell::RefCell::default(),
+            #[cfg(test)]
+            faults: std::cell::RefCell::default(),
             #[cfg(test)]
             output: std::cell::RefCell::default(),
         }
@@ -132,7 +142,75 @@ impl Source {
             ));
         }
         b.resize(n, 0);
+        self.device(p, b)
+    }
+
+    fn device(&self, p: usize, b: &mut [u8]) -> io::Result<()> {
+        #[cfg(test)]
+        if self
+            .faults
+            .borrow()
+            .iter()
+            .any(|f| f.start < p + b.len() && p < f.end)
+        {
+            return Err(io::Error::from_raw_os_error(libc::EIO));
+        }
         self.file.read_exact_at(b, (self.base + p) as u64)
+    }
+
+    /// Read past isolated bad sectors. Only the affected 4 KiB blocks are
+    /// zeroed and remembered. A vanished or failing device still ends the scan.
+    pub(crate) fn salvage_into(&self, p: usize, n: usize, b: &mut Vec<u8>) -> io::Result<()> {
+        const BLOCK: usize = fragments::BLOCK;
+        let Err(error) = self.read_into(p, n, b) else {
+            return Ok(());
+        };
+        // Everything except a media error is final.
+        if error.raw_os_error() != Some(libc::EIO) {
+            return Err(error);
+        }
+        let mut at = p;
+        let mut failed = 0;
+        while at < p + n {
+            let end = (at / BLOCK + 1) * BLOCK;
+            let end = end.min(p + n);
+            let part = &mut b[at - p..end - p];
+            if self.unreadable(at, 1) {
+                part.fill(0);
+            } else if let Err(error) = self.device(at, part) {
+                part.fill(0);
+                failed += 1;
+                let mut bad = self.bad.borrow_mut();
+                bad.insert(at / BLOCK);
+                if error.raw_os_error() != Some(libc::EIO)
+                    || failed == n.div_ceil(BLOCK) && failed > 64
+                    || bad.len() > 65536
+                {
+                    return Err(error);
+                }
+            }
+            at = end;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn salvage(&self, p: usize, n: usize) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        self.salvage_into(p, n, &mut bytes)?;
+        Ok(bytes)
+    }
+
+    pub(crate) fn unreadable(&self, p: usize, n: usize) -> bool {
+        let last = (p + n.max(1) - 1) / fragments::BLOCK;
+        self.bad
+            .borrow()
+            .range(p / fragments::BLOCK..=last)
+            .next()
+            .is_some()
+    }
+
+    pub(crate) fn unreadable_blocks(&self) -> usize {
+        self.bad.borrow().len()
     }
 }
 
@@ -208,7 +286,12 @@ pub(crate) fn run(mut args: Vec<String>) -> Result<()> {
     }
     if matches!(
         action,
-        "image-copy" | "image-verify" | "copy-ranges" | "verify-ranges" | "rescue-copy"
+        "image-copy"
+            | "image-verify"
+            | "copy-ranges"
+            | "verify-ranges"
+            | "rescue-copy"
+            | "rebuild-video"
     ) {
         return imaging::run(action, &args, view);
     }
@@ -263,7 +346,10 @@ pub(crate) fn run(mut args: Vec<String>) -> Result<()> {
     // The separately inherited source descriptor is always opened read-only.
     let lookup = matches!(action, "names" | "link" | "link-free");
     let base: usize = args.get(4).map_or(Ok(0), |v| v.parse())?;
-    if base.checked_add(size).is_none() {
+    if base
+        .checked_add(size)
+        .is_none_or(|end| end > i64::MAX as usize)
+    {
         return Err("无效的来源位置".into());
     }
     let file = if lookup {
@@ -271,7 +357,7 @@ pub(crate) fn run(mut args: Vec<String>) -> Result<()> {
     } else {
         inherited::disk(unsafe { File::from_raw_fd(0) }, view)?
     };
-    let src = Source::new(file, base, size);
+    let mut src = Source::new(file, base, size);
     let start = args.get(3).map_or(Ok(0), |v| v.parse())?;
     match action {
         "quick" | "quick-encoded" | "names" | "link" | "link-free" => {
@@ -299,7 +385,7 @@ pub(crate) fn run(mut args: Vec<String>) -> Result<()> {
                 println!("{}", json!(info))
             }
         }
-        "fragments" => fragments::scan(&src, start)?,
+        "fragments" => fragments::scan(&mut src, start)?,
         "free" | "deep" => {
             if args
                 .iter()

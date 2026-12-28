@@ -1,15 +1,34 @@
 //! Use ISO BMFF sample tables and fragment indexes as
 //! independent evidence for sector displacement, then recheck every NAL.
 use super::*;
-use fragments::{Join, BLOCK};
+use fragments::{Join, VideoIssue, BLOCK};
 
 pub const WINDOW: usize = 128 * MIB;
 mod avi;
+pub(crate) mod large;
+pub(crate) mod rebuild;
+pub(crate) mod scattered;
+use large::Outcome;
 mod matroska;
 pub(crate) use matroska::valid as matroska_valid;
 mod fragmented;
 pub(crate) mod transport;
 
+// The same anchor search works on a small in-memory window and on a
+// bounded read cache backed by the recovery source.
+pub(crate) trait VideoData {
+    fn size(&self) -> usize;
+    fn read(&mut self, start: usize, len: usize) -> Option<&[u8]>;
+}
+
+impl VideoData for &[u8] {
+    fn size(&self) -> usize {
+        self.len()
+    }
+    fn read(&mut self, start: usize, len: usize) -> Option<&[u8]> {
+        self.get(start..start.checked_add(len)?)
+    }
+}
 const MAX_GAP: usize = 32 * MIB;
 const MAX_RUNS: usize = 64;
 const MAX_SAMPLES: usize = 1_000_000;
@@ -53,10 +72,11 @@ fn table<'a>(bytes: &'a [u8], name: &[u8], width: usize) -> Option<&'a [u8]> {
     Some(&data[8..])
 }
 
-struct Track {
-    samples: Vec<(usize, usize)>,
+#[derive(PartialEq, Eq)]
+pub(crate) struct Track {
+    pub(crate) samples: Vec<(usize, usize)>,
     hevc: bool,
-    prefix: usize,
+    pub(crate) prefix: usize,
 }
 
 impl Track {
@@ -183,7 +203,7 @@ impl Track {
         Some(track)
     }
 
-    fn header(&self, bytes: &[u8], remaining: usize) -> Option<(usize, bool, bool)> {
+    pub(crate) fn header(&self, bytes: &[u8], remaining: usize) -> Option<(usize, bool, bool)> {
         let (length, payload) = bytes.split_at_checked(self.prefix)?;
         let n = length
             .iter()
@@ -265,7 +285,7 @@ impl Track {
     // new sample starts there. Never infer a boundary inside a NAL payload.
     fn continuations(
         &self,
-        bytes: &[u8],
+        bytes: &mut impl VideoData,
         shifts: &mut [Option<usize>],
         max_gap: usize,
         budget: &mut usize,
@@ -299,7 +319,7 @@ impl Track {
                     let mut found = None;
                     for skip in (gap..=upper[block]).step_by(BLOCK) {
                         if self.matches_block(
-                            &bytes[from + skip..to + skip],
+                            bytes.read(from + skip, to - from)?,
                             &[(pos, end - pos)],
                             picture,
                             budget,
@@ -318,7 +338,7 @@ impl Track {
                 if *budget == 0 {
                     return None;
                 }
-                let (length, frame, _) = self.header(&bytes[pos + gap..], end - pos)?;
+                let (length, frame, _) = self.header(bytes.read(pos + gap, header)?, end - pos)?;
                 picture |= frame;
                 pos += length;
             }
@@ -326,7 +346,22 @@ impl Track {
         Some(())
     }
 
-    fn locate(&self, bytes: &[u8], plan: &Plan, budget: &mut usize) -> Option<Vec<(usize, usize)>> {
+    fn locate(
+        &self,
+        mut bytes: &[u8],
+        plan: &Plan,
+        budget: &mut usize,
+    ) -> Option<Vec<(usize, usize)>> {
+        let shifts = self.shifts(&mut bytes, plan, budget)?;
+        plan.ranges(&shifts)
+    }
+
+    fn shifts(
+        &self,
+        bytes: &mut impl VideoData,
+        plan: &Plan,
+        budget: &mut usize,
+    ) -> Option<Vec<Option<usize>>> {
         let mut shifts = plan.match_headers(
             bytes,
             &self.samples,
@@ -335,9 +370,10 @@ impl Track {
             |block, samples, budget| self.matches_block(block, samples, false, budget),
         )?;
         if shifts.contains(&None) {
-            self.continuations(bytes, &mut shifts, plan.max_gap(bytes)?, budget)?;
+            let max_gap = plan.max_gap(bytes.size())?;
+            self.continuations(bytes, &mut shifts, max_gap, budget)?;
         }
-        plan.ranges(&shifts)
+        Some(shifts)
     }
 }
 
@@ -355,24 +391,24 @@ impl Plan {
             .map(|&(_, _, gap)| gap)
     }
 
-    fn max_gap(&self, bytes: &[u8]) -> Option<usize> {
+    fn max_gap(&self, available: usize) -> Option<usize> {
         Some(
             self.tail_gap()
                 .unwrap_or(MAX_GAP)
-                .min(bytes.len().checked_sub(self.size)?),
+                .min(available.checked_sub(self.size)?),
         )
     }
 
     fn match_headers(
         &self,
-        bytes: &[u8],
+        bytes: &mut impl VideoData,
         entries: &[(usize, usize)],
         header: usize,
         budget: &mut usize,
         matches: impl Fn(&[u8], &[(usize, usize)], &mut usize) -> bool,
     ) -> Option<Vec<Option<usize>>> {
         let size = self.size;
-        let max_gap = self.max_gap(bytes)?;
+        let max_gap = self.max_gap(bytes.size())?;
         let mut shifts = vec![None; size.div_ceil(BLOCK)];
         for &(start, end, gap) in &self.fixed {
             if gap > max_gap || start >= end || end > size {
@@ -414,7 +450,8 @@ impl Plan {
             let end = (start + BLOCK).min(size);
             let ceiling = fixed.peek().map_or(max_gap, |&&(_, _, gap)| gap);
             let mut gap = previous;
-            while gap <= ceiling && !matches(&bytes[start + gap..end + gap], samples, budget) {
+            while gap <= ceiling && !matches(bytes.read(start + gap, end - start)?, samples, budget)
+            {
                 if *budget == 0 {
                     return None;
                 }
@@ -437,7 +474,8 @@ impl Plan {
             let start = block * BLOCK;
             let end = (start + BLOCK).min(size);
             while upper > gap {
-                if matches(&bytes[start + upper..end + upper], samples, budget) || *budget == 0 {
+                if matches(bytes.read(start + upper, end - start)?, samples, budget) || *budget == 0
+                {
                     return None;
                 }
                 upper -= BLOCK;
@@ -656,8 +694,9 @@ pub fn recover(data: &[u8], budget: &mut usize) -> Option<Join> {
         kind: movie.extension.to_owned(),
         proof: "视频索引、样本长度、NAL 边界与关键帧标记通过，需播放核对画面和声音",
         grade: "C",
+        uncertain: Vec::new(),
     })
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

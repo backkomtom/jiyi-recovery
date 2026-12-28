@@ -20,6 +20,9 @@ const HELP: &str = concat!(
   preview 来源 -s 会话 ID
   recover 来源 -s 会话 -o 目录 (--ids 1 2 | --type ppt doc | --folder 目录 | --all) [--streams]
           [--name-encoding auto|utf-8|gb18030|hex]
+  rebuild-video 来源 -s 会话                         列出可尝试重建的片段
+  rebuild-video 来源 -s 会话 编号 -o 目录 [--fps 25/1] [--reference 起点:长度]
+          重建 MP4，自动尝试保留 AAC 原声，参考 moov 的起点和长度使用字节
   report 来源 -s 会话 -o 目录
   wps 备份目录 [-o 输出目录 --ids 1 2]
   md-info 单个成员，或 md-info 首成员 --raid md [--member 其他成员]
@@ -65,8 +68,9 @@ impl Args {
             match key {
                 "--bitlocker-slot" | "--luks-slot" | "--container" | "--lv" | "--member"
                 | "--stripe" | "--raid" | "--layout" | "--offset" | "--ids" | "--type"
-                | "--folder" | "--session" | "--output" | "--resume" | "--resume-map"
-                | "--name-encoding" | "--mode" | "--range" | "--types" | "--align" | "--volume" => {
+                | "--fps" | "--reference" | "--folder" | "--session" | "--output" | "--resume"
+                | "--resume-map" | "--name-encoding" | "--mode" | "--range" | "--types"
+                | "--align" | "--volume" => {
                     let mut values = vec![];
                     if let Some(v) = inline {
                         values.push(v)
@@ -246,7 +250,16 @@ pub fn run_os(args: Vec<OsString>, live: bool) -> Result<i32> {
         }
         return Ok(0);
     }
-    if a.pos.len() != if action == "preview" { 3 } else { 2 } {
+    if (a.has("--fps") || a.has("--reference")) && action != "rebuild-video" {
+        return Err("帧率和参考索引仅用于 rebuild-video".into());
+    }
+    if a.pos.len()
+        != if action == "preview" || action == "rebuild-video" && a.has("--output") {
+            3
+        } else {
+            2
+        }
+    {
         return Err(HELP.into());
     }
     let path = Path::new(&a.pos[1]);
@@ -265,7 +278,7 @@ pub fn run_os(args: Vec<OsString>, live: bool) -> Result<i32> {
             return Ok(0);
         }
         "md-info" | "bitlocker-info" | "luks-info" | "lvm-list" | "partitions" | "scan"
-        | "image" | "list" | "preview" | "report" | "recover" | "wps" => {}
+        | "image" | "list" | "rebuild-video" | "preview" | "report" | "recover" | "wps" => {}
         _ => return Err(HELP.into()),
     }
     let encoding = match a.opt("--name-encoding") {
@@ -502,12 +515,31 @@ pub fn run_os(args: Vec<OsString>, live: bool) -> Result<i32> {
         if let (Some(t), Some(p)) = (destination, save) {
             sess.save(&t, p)?
         }
+        let guide = || {
+            if special != 0 && !a.has("--next-batch") || a.has("--find-names") && a.has("--resume")
+            {
+                return;
+            }
+            if sess
+                .points
+                .get(&mode)
+                .is_some_and(|p| !p.limit_reached.is_empty())
+            {
+                return;
+            }
+            if save.is_some() && sess.fragment_action().is_some() {
+                eprintln!("文件不完整或视频打不开？可单独查找碎片与视频，将检查整个来源并保留深扫断点。\njiyi-recover scan 原扫描来源 --resume 已保存会话.jiyi --fragments -s 新会话.jiyi");
+            } else {
+                eprintln!("如需查找碎片与视频，请先用 --mode deep -s 会话.jiyi 全区深扫，不限类型、范围和对齐，再用 --resume 会话.jiyi --fragments -s 新会话.jiyi。");
+            }
+        };
         if interrupted || stopped() {
             if sess.notice.is_empty() {
                 eprintln!("已停止扫描。");
             } else {
                 eprintln!("{}", sess.notes());
             }
+            guide();
             return Ok(130);
         }
         for h in &sess.index.rows {
@@ -517,6 +549,7 @@ pub fn run_os(args: Vec<OsString>, live: bool) -> Result<i32> {
         if !notes.is_empty() {
             eprintln!("{notes}")
         }
+        guide();
         if sess
             .points
             .get(&sess.mode)
@@ -533,6 +566,49 @@ pub fn run_os(args: Vec<OsString>, live: bool) -> Result<i32> {
     }
     if action != "wps" {
         sess.load(a.path("--session")?, false)?
+    }
+    if action == "rebuild-video" {
+        let Some(dir) = a.optional_path("--output") else {
+            let plans = sess
+                .points
+                .get("deep")
+                .map_or(&[][..], |p| p.rebuilds.as_slice());
+            if plans.is_empty() {
+                eprintln!("没有可重建的片段，请先完成碎片查找");
+            }
+            for (i, plan) in plans.iter().enumerate() {
+                println!(
+                    "{}",
+                    json!({"id":i+1,"video":plan,"needs_reference":plan.width==0})
+                );
+            }
+            return Ok(0);
+        };
+        let index = a.pos[2]
+            .to_str()
+            .and_then(|s| s.parse::<usize>().ok())
+            .and_then(|i| i.checked_sub(1))
+            .ok_or("请指定从 1 开始的重建编号")?;
+        let rate = a
+            .opt("--fps")
+            .map(|s| -> Result<_> {
+                let (n, d) = s.split_once('/').unwrap_or((s, "1"));
+                Ok((n.parse()?, d.parse()?))
+            })
+            .transpose()?;
+        let reference = a
+            .opt("--reference")
+            .map(|s| -> Result<_> {
+                let (start, len) = s.split_once(':').ok_or("参考索引使用 起点:长度")?;
+                Ok((start.parse()?, len.parse()?))
+            })
+            .transpose()?;
+        let target = a.output(&sess.src, dir, false)?;
+        println!(
+            "{}",
+            files::rebuild_video(&mut sess, &target, index, rate, reference)?
+        );
+        return Ok(0);
     }
     if action == "preview" {
         let h = sess

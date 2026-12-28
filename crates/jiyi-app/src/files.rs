@@ -1,6 +1,8 @@
 use super::*;
 use engine::{command, json_file, json_input, pass, send, Process};
 use std::{ffi::CString, os::unix::ffi::OsStrExt};
+mod rebuild;
+pub use rebuild::rebuild_video;
 pub mod verify;
 pub use verify::verify;
 const MANIFEST_SCHEMA: &str = "org.jiyi.recovery.manifest";
@@ -366,6 +368,12 @@ fn copy_one(
     create(root, &output_name(h, &h.export_name(encoding)?), |out| {
         let copied = transfer_plan(input, size, &h.ranges, Some(out), &h.encoded)?;
         out.sync_all()?;
+        if h.scan_sha256
+            .as_ref()
+            .is_some_and(|expected| expected != &copied)
+        {
+            return Err("内容与碎片扫描时的完整摘要不一致，已停止导出".into());
+        }
         if src.raw && transfer_plan(input, size, &h.ranges, None, &h.encoded)? != copied {
             return Err("恢复期间来源内容改变".into());
         }
@@ -533,6 +541,11 @@ fn export_into(
                     }
                     review += usize::from(info["structure"] == "review");
                     limited += usize::from(info["structure"] == "limited");
+                    if !h.uncertain.is_empty() || h.grade == "D" && h.scan_sha256.is_some() {
+                        let extra = info["warning"].as_str().unwrap_or("");
+                        info["warning"] =
+                            json!(format!("重组存在多解或断点待确认，请核对内容。{extra}"));
+                    }
                     if let Some(peer) = h.overlap_with {
                         let extra = info["warning"].as_str().unwrap_or("");
                         info["warning"] = json!(format!(
@@ -617,7 +630,17 @@ pub fn preview(src: &mut Source, h: &Hit) -> Result<Preview> {
         .join("\n");
     let full = h.size == data.len() as u64;
     let mut text = String::new();
-    if data.starts_with(&OLE) && full {
+    if h.ext == "trashinfo" && full {
+        if let Some(record) = jiyi_core::trash::parse(&data) {
+            text = format!(
+                "{}\n这是原名线索，文件内容请另行核对。\n\n",
+                clean(&record.description())
+            );
+        }
+        text.push_str(&String::from_utf8_lossy(
+            &data[..data.len().min(jiyi_core::trash::MAX_SIZE)],
+        ));
+    } else if data.starts_with(&OLE) && full {
         if let Ok(v) = json_input("office", &data) {
             if v["encrypted"] == true {
                 text = "文档已加密，请使用原口令打开副本".into()

@@ -40,78 +40,140 @@ pub(super) struct DirectoryIndex {
 
 pub(super) struct PathInfo {
     pub path: String,
+    raw: Vec<u8>,
     pub raw_names: BTreeMap<String, String>,
     pub state: &'static str,
     pub proof: String,
     pub alternates: Vec<String>,
 }
 
-type Trash = HashMap<String, String>;
+// The same basename can occur in many users' trash directories, and
+// different on-disk names may have the same decoded display text.
+pub(super) struct Sidecar {
+    live: bool,
+    pub residual: bool,
+    record: trash::Record,
+}
+
+#[derive(Default)]
+pub(super) struct Trash {
+    mappings: HashMap<Vec<u8>, Option<Sidecar>>,
+    pub descriptions: HashMap<usize, String>,
+}
 
 impl PathInfo {
-    pub fn apply_trash(&mut self, trash: &Trash) -> bool {
+    pub fn apply_trash<'a>(&mut self, trash: &'a Trash, active: bool) -> Option<&'a Sidecar> {
         if self.state != "full" {
-            return false;
+            return None;
         }
-        let Some((base, rest)) = trash_entry(&self.path, "files") else {
-            return false;
-        };
-        let (first, tail) = rest.split_once('/').unwrap_or((rest, ""));
-        let key = format!("{base}/files/{first}");
-        let Some(path) = trash.get(&key) else {
-            return false;
-        };
-        if self.raw_names.contains_key(&self.path) && self.alternates.len() < 16 {
-            self.alternates.push(self.path.clone());
+        let (base, rest) = trash_entry(&self.raw, b"files")?;
+        let first = rest.split(|&b| b == b'/').next().unwrap_or_default();
+        let key = [base, b"/files/", first].concat();
+        let sidecar = trash.mappings.get(&key)?.as_ref()?;
+        if sidecar.live != active {
+            return None;
         }
-        self.path = if tail.is_empty() {
-            path.clone()
-        } else {
-            format!("{path}/{tail}")
-        };
-        self.proof = "回收站记录中的删除前位置".to_owned();
-        true
+        let record = &sidecar.record;
+        let raw = [record.raw.as_slice(), &rest[first.len()..]].concat();
+        let path = formats::display_path(&raw, Default::default());
+        if path.len() > 4096 || path == self.path {
+            return None;
+        }
+        self.alternates.retain(|s| s != &path && s != &self.path);
+        if self.alternates.len() >= 16 {
+            self.alternates.pop();
+        }
+        self.alternates
+            .insert(0, std::mem::replace(&mut self.path, path));
+        self.raw_names
+            .retain(|name, _| self.alternates.contains(name));
+        if raw != self.path.as_bytes() {
+            self.raw_names
+                .insert(self.path.clone(), formats::raw_hex(&raw));
+        }
+        self.raw = raw;
+        self.proof.push_str(" · 回收站记录中的删除前位置");
+        if let Some(date) = &record.deleted {
+            self.proof.push_str(" · 移入时间：");
+            self.proof.push_str(date);
+        }
+        if sidecar.residual {
+            self.proof.push_str(" · 回收站记录来自残留块，原名待核对");
+        }
+        Some(sidecar)
     }
 }
 
-fn trash_entry<'a>(path: &'a str, subdir: &str) -> Option<(&'a str, &'a str)> {
-    let (base, rest) = path.split_once(&format!("/{subdir}/"))?;
-    let name = base.rsplit('/').next()?;
-    let uid = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
-    let valid = name == "Trash"
-        || name.strip_prefix(".Trash-").is_some_and(uid)
-        || (uid(name) && base.rsplit('/').nth(1) == Some(".Trash"));
-    valid.then_some((base, rest))
-}
-
-// freedesktop.org Trash specification. A decoded path is an export label
-// only: never open it on the running host or resolve a parent component.
-fn trash_path(bytes: &[u8]) -> Option<String> {
-    let mut lines = std::str::from_utf8(bytes).ok()?.lines();
-    if lines.next()? != "[Trash Info]" {
-        return None;
-    }
-    let raw = lines.find_map(|s| s.strip_prefix("Path="))?;
-    let mut decoded = Vec::new();
-    let mut chars = raw.bytes();
-    while let Some(c) = chars.next() {
-        if c == b'%' {
-            let high = (chars.next()? as char).to_digit(16)?;
-            let low = (chars.next()? as char).to_digit(16)?;
-            decoded.push((high * 16 + low) as u8);
-        } else {
-            decoded.push(c);
+fn trash_entry<'a>(path: &'a [u8], subdir: &[u8]) -> Option<(&'a [u8], &'a [u8])> {
+    let uid = |s: &[u8]| !s.is_empty() && s.iter().all(u8::is_ascii_digit);
+    for i in memchr::memchr_iter(b'/', path) {
+        let Some(rest) = path[i + 1..]
+            .strip_prefix(subdir)
+            .and_then(|r| r.strip_prefix(b"/"))
+        else {
+            continue;
+        };
+        let base = &path[..i];
+        let mut parts = base.rsplit(|&b| b == b'/');
+        let name = parts.next()?;
+        if name == b"Trash"
+            || name.strip_prefix(b".Trash-").is_some_and(uid)
+            || uid(name) && parts.next() == Some(&b".Trash"[..])
+        {
+            return Some((base, rest));
         }
     }
-    let text = String::from_utf8(decoded).ok()?;
-    let path = text.trim_matches('/');
-    if path.len() > 4096
-        || path.chars().any(char::is_control)
-        || path.split('/').any(|s| matches!(s, "" | "." | ".."))
+    None
+}
+
+// A targeted name lookup normally excludes the small sidecar from its
+// results. Read its own inode independently, checking allocation first.
+fn read_trash(fs: &Fs, id: usize, live: bool, hit: Option<&Candidate>) -> Result<Option<Sidecar>> {
+    let Some(node) = fs.inode(id) else {
+        return Ok(None);
+    };
+    if !fs.valid_inode(id, &node)
+        || u16le(&node, 0) & 0xf000 != 0x8000
+        || le(&node, 4) > trash::MAX_SIZE
+        || le(&node, 108) != 0
+        || !live && (le(&node, 20) == 0 || u16le(&node, 26) != 0)
     {
-        return None;
+        return Ok(None);
     }
-    Some(path.to_owned())
+    let mut residual = false;
+    let ranges = if let Some(hit) = hit {
+        residual = hit.residual;
+        hit.ranges.clone()
+    } else if let Some(ranges) = fs.ranges(&node) {
+        ranges
+    } else if !live && le(&node, 4) == 0 {
+        let Some((at, span)) = fs.leftover(&node) else {
+            return Ok(None);
+        };
+        residual = true;
+        vec![(at, span.min(trash::MAX_SIZE))]
+    } else {
+        return Ok(None);
+    };
+    if ranges.iter().map(|r| r.1).sum::<usize>() > trash::MAX_SIZE
+        || !fs.data_matches(&ranges, live)?
+    {
+        return Ok(None);
+    }
+    let mut data = Vec::new();
+    for (at, n) in ranges {
+        data.extend(fs.src.read(at, n)?);
+    }
+    let record = if residual {
+        trash::carve(&data)
+    } else {
+        trash::parse(&data)
+    };
+    Ok(record.map(|record| Sidecar {
+        live,
+        residual,
+        record,
+    }))
 }
 
 impl DirectoryIndex {
@@ -331,6 +393,7 @@ impl DirectoryIndex {
     pub fn resolve_at(&self, id: usize, required: Option<Tx>) -> PathInfo {
         let mut info = PathInfo {
             path: format!("inode_{id}.bin"),
+            raw: Vec::new(),
             state: "unknown",
             proof: String::new(),
             alternates: vec![],
@@ -403,6 +466,7 @@ impl DirectoryIndex {
             if raw != path.as_bytes() {
                 info.raw_names.insert(path.clone(), formats::raw_hex(&raw));
             }
+            info.raw = raw;
             info.path = path;
             info.state = if complete { "full" } else { "partial" };
             info.proof = if let Some(seq) = link.seq {
@@ -523,51 +587,55 @@ impl DirectoryIndex {
         hits: &mut BTreeMap<usize, Candidate>,
         include_files: bool,
     ) -> Result<Trash> {
-        let mut mappings = Trash::new();
+        let mut trash = Trash::default();
+        let mut used = 0;
         for (&id, links) in &self.links {
             if !links.iter().any(|l| l.name.ends_with(b".trashinfo")) {
                 continue;
             }
             let info = self.resolve(id);
-            let Some((base, name)) = trash_entry(&info.path, "info") else {
+            if !info.raw.ends_with(b".trashinfo") {
+                continue;
+            }
+            let Some(sidecar) = read_trash(fs, id, links[0].active, hits.get(&id))? else {
                 continue;
             };
-            let Some(stem) = name.strip_suffix(".trashinfo") else {
+            let record = &sidecar.record;
+            used += 256 + info.raw.len() + record.raw.len() + 2 * record.path.len();
+            if used > 32 * MIB {
+                return Err("回收站记录达到内存上限".into());
+            }
+            trash.descriptions.insert(id, record.description());
+            if info.state != "full" {
+                continue;
+            }
+            let Some((base, name)) = trash_entry(&info.raw, b"info") else {
                 continue;
             };
-            if stem.contains('/') || stem.is_empty() {
+            let Some(stem) = name.strip_suffix(b".trashinfo") else {
                 continue;
-            }
-            let ranges = if links[0].active {
-                let Some(node) = fs.inode(id) else { continue };
-                if !fs.valid_inode(id, &node) || u16le(&node, 0) & 0xf000 != 0x8000 {
-                    continue;
-                }
-                fs.ranges(&node)
-            } else {
-                hits.get(&id).map(|h| h.ranges.clone())
             };
-            let Some(ranges) = ranges else { continue };
-            if ranges.iter().map(|r| r.1).sum::<usize>() > 16384 {
+            if stem.contains(&b'/') || stem.is_empty() {
                 continue;
             }
-            let mut bytes = Vec::new();
-            for (p, n) in ranges {
-                bytes.extend(fs.src.read(p, n)?);
-            }
-            if let Some(path) = trash_path(&bytes) {
-                mappings.insert(format!("{base}/files/{stem}"), path);
-            }
+            let key = [base, b"/files/", stem].concat();
+            // Conflicting histories for a reused name have no reliable winner.
+            trash
+                .mappings
+                .entry(key)
+                .and_modify(|old| *old = None)
+                .or_insert(Some(sidecar));
         }
-        if mappings.is_empty() || !include_files {
-            return Ok(mappings);
+        if trash.mappings.is_empty() || !include_files {
+            return Ok(trash);
         }
         // Include still allocated trash items in quick scan only if their
         // specific trash entry (including a trashed parent folder) is known.
         let mut dirs = HashSet::new();
         for (&id, links) in &self.links {
             if links.iter().any(|l| l.name == b"files")
-                && trash_entry(&format!("{}/x", self.resolve(id).path), "files").is_some()
+                && trash_entry(&[self.resolve(id).raw.as_slice(), b"/x"].concat(), b"files")
+                    .is_some()
             {
                 dirs.insert(id);
             }
@@ -585,7 +653,7 @@ impl DirectoryIndex {
                 at = next[0].parent;
                 depth += 1;
             }
-            if !dirs.contains(&at) || !self.resolve(id).apply_trash(&mappings) {
+            if !dirs.contains(&at) || self.resolve(id).apply_trash(&trash, true).is_none() {
                 continue;
             }
             let Some(node) = fs.inode(id) else { continue };
@@ -593,6 +661,9 @@ impl DirectoryIndex {
                 continue;
             }
             if let Some(ranges) = fs.ranges(&node) {
+                if !fs.data_matches(&ranges, true)? {
+                    continue;
+                }
                 hits.insert(
                     id,
                     Candidate {
@@ -609,6 +680,6 @@ impl DirectoryIndex {
                 }
             }
         }
-        Ok(mappings)
+        Ok(trash)
     }
 }

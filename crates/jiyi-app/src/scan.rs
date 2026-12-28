@@ -93,6 +93,11 @@ pub struct Hit {
     #[serde(default)]
     pub mode: String,
     pub ranges: Vec<(u64, u64)>,
+    /// Candidate-relative offsets, not device addresses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uncertain: Vec<(u64, u64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scan_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub encoded: Vec<codec::Part>,
     #[serde(default)]
@@ -168,6 +173,8 @@ impl Hit {
             + self.encoded.len() * std::mem::size_of::<codec::Part>()
             + self.encoded.iter().filter(|p| p.5.is_some()).count() * 24
             + self.ranges.len() * 72
+            + self.uncertain.len() * 16
+            + self.scan_sha256.as_ref().map_or(0, String::len)
             + self.why.len()
             + self.name.len()
             + self.alternates.iter().map(|s| s.len() + 32).sum::<usize>()
@@ -194,6 +201,8 @@ impl Hit {
         self.why = clean(&self.why);
         if self.ranges.is_empty()
             || self.ranges.len() > 16385
+            || self.uncertain.len() > 4096
+            || self.scan_sha256.as_ref().is_some_and(|s| !valid_hash(s))
             || self.encoded.len() > 16384
             || self.name.is_empty()
             || self.name.contains('\0')
@@ -262,6 +271,13 @@ impl Hit {
         if import && self.size != 0 && size != self.size {
             return Err("候选大小不符".into());
         }
+        let mut previous = 0;
+        for &(at, len) in &self.uncertain {
+            if at < previous || len == 0 || len > size.saturating_sub(at) || self.grade != "D" {
+                return Err("待核对区间或等级无效".into());
+            }
+            previous = at + len;
+        }
         self.size = size;
         self.name = clean(&self.name);
         self.ext = extension(&self.name);
@@ -282,6 +298,24 @@ impl Hit {
         Ok(true)
     }
 }
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct RebuildVideo {
+    pub ranges: [(u64, u64); 1],
+    pub frames: u64,
+    pub width: u32,
+    pub height: u32,
+}
+impl RebuildVideo {
+    pub(crate) fn valid(self, size: u64) -> bool {
+        let [(start, len)] = self.ranges;
+        len > 0
+            && len <= size.saturating_sub(start)
+            && (3..=1_000_000).contains(&self.frames)
+            && (self.width == 0 && self.height == 0
+                || (16..=16384).contains(&self.width) && (16..=16384).contains(&self.height))
+    }
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Point {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -312,6 +346,24 @@ pub struct Point {
     pub fragment_position: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fragment_limited: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_missing: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_uncertain: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_conflicting: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_incomplete: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub video_issues: Vec<(u64, jiyi_core::VideoIssue)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fragment_grid: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable_blocks: Option<u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub video_coverage: BTreeMap<u64, (u64, u64)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rebuilds: Vec<RebuildVideo>,
 }
 impl Point {
     fn validate(&self, size: u64, mode: &str) -> Result<()> {
@@ -355,11 +407,90 @@ impl Point {
             || self
                 .fragment_position
                 .is_some_and(|p| mode != "deep" || p == 0 || p >= size || p % 4096 != 0)
-            || self.fragment_limited.unwrap_or(0) > self.fragment_position.unwrap_or(0) / 4096
+            || self
+                .fragment_grid
+                .is_some_and(|g| mode != "deep" || g >= 4096 || g >= size || !g.is_multiple_of(512))
+            || self
+                .unreadable_blocks
+                .is_some_and(|n| mode != "deep" || n > size.div_ceil(4096))
+            || self.rebuilds.len() > 128
+            || self
+                .rebuilds
+                .iter()
+                .any(|r| mode != "deep" || !r.valid(size))
+            || self.video_coverage.len() > 128
+            || self.video_coverage.iter().any(|(pos, &(found, total))| {
+                total == 0
+                    || found > total
+                    || total > size
+                    || !self.video_issues.iter().any(|(p, _)| p == pos)
+            })
+            || self.video_issues.len() > 128
+            || self.video_issues.windows(2).any(|w| w[0].0 >= w[1].0)
+            || self.video_issues.iter().any(|&(pos, _)| {
+                mode != "deep"
+                    || pos >= self.fragment_position.unwrap_or(size)
+                    || pos % 4096 != 0
+                    || pos.saturating_add(self.fragment_grid.unwrap_or(0)) >= size
+            })
+            || [
+                self.fragment_limited,
+                self.video_missing,
+                self.video_uncertain,
+                self.video_conflicting,
+                self.video_incomplete,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|count| {
+                mode != "deep" || count > self.fragment_position.unwrap_or(size).div_ceil(4096)
+            })
         {
             return Err("会话扫描断点无效，请检查来源或原会话".into());
         }
         Ok(())
+    }
+    pub fn fragment_note(&self) -> String {
+        let mut parts = vec![];
+        if !self.rebuilds.is_empty() {
+            parts.push(format!(
+                "发现 {} 段可尝试重建索引的视频，可在恢复工具中查看",
+                self.rebuilds.len()
+            ));
+        }
+        if let Some(n) = self.unreadable_blocks {
+            parts.push(format!("本轮碎片扫描跳过 {n} 个不可读块"));
+        }
+        if let Some(n) = self.video_missing {
+            parts.push(format!("{n} 处视频缺少可用索引或数据不全"));
+        }
+        if let Some(n) = self.video_uncertain {
+            parts.push(format!("{n} 处视频无法确认断点或帧结构"));
+        }
+        if let Some(n) = self.video_conflicting {
+            parts.push(format!("{n} 处视频存在内容不同的匹配片段，已跳过"));
+        }
+        if let Some(n) = self.video_incomplete {
+            parts.push(format!("{n} 处视频已匹配索引，但未定位到全部片段"));
+        }
+        if let Some(n) = self.fragment_limited {
+            if n != 0 {
+                parts.push(format!("{n} 处碎片检查达到处理上限"));
+            }
+        }
+        for (offset, issue) in self.video_issues.iter().take(3) {
+            let start = offset.saturating_add(self.fragment_grid.unwrap_or(0));
+            let coverage = self
+                .video_coverage
+                .get(offset)
+                .map(|(found, total)| format!("（已定位 {found}/{total} 样本字节）"))
+                .unwrap_or_default();
+            parts.push(format!(
+                "视频起点 {start} 字节：{}{coverage}",
+                issue.description()
+            ));
+        }
+        parts.join("，")
     }
     pub fn note(&self) -> String {
         let mut parts = vec![];
@@ -396,6 +527,10 @@ impl Point {
             if self.review_limited > 0 {
                 parts.push(format!("补扫中仍有 {} 项受限。", self.review_limited))
             }
+        }
+        let fragments = self.fragment_note();
+        if !fragments.is_empty() {
+            parts.push(format!("{fragments}。"));
         }
         if self.fragment_position.is_some() {
             parts.push("碎片重组可从断点继续。".into())
@@ -618,6 +753,7 @@ impl Index {
             return Err("候选记录无效".into());
         }
         let only = row["match_only"] == true;
+        let video_alternative = !import && row["video_alternative"] == true;
         let residual = row["residual"] == true;
         if !import {
             row["mode"] = json!(mode);
@@ -777,6 +913,20 @@ impl Index {
                         merged.alternates.push(s.clone())
                     }
                 }
+            } else if video_alternative
+                || !h.uncertain.is_empty()
+                || h.grade == "D" && mode == "deep" && h.ranges.len() > 1
+            {
+                // A rescan can discover a competing copy for an earlier join.
+                // Refresh its warning and digest without replacing a known path.
+                if old.path_state == "unknown" && old.chosen == 0 {
+                    merged.name = h.name;
+                    merged.ext = h.ext;
+                }
+                merged.grade = h.grade;
+                merged.uncertain = h.uncertain;
+                merged.scan_sha256 = h.scan_sha256;
+                merged.why = h.why;
             } else if h.current == 1 && old.current == 0 {
                 // 目录项缺失时，文件系统仍可通过在用 inode 和完整数据区间确认现存。
                 // 沿用特征名、扩展名和勾选状态，计数与其他合并一并提交。
@@ -895,6 +1045,7 @@ pub enum ScanStage {
     Directories(NameProgress),
     Names(NameProgress),
     Review(ReviewProgress),
+    Video(jiyi_core::VideoProgress),
 }
 
 // 与普通任务计数器共用生命周期。实时任务使用各自的 ScanSnapshot。
@@ -915,6 +1066,7 @@ impl ScanStage {
             Self::Main => (position.saturating_sub(start), bound.saturating_sub(start)),
             Self::Directories(_) | Self::Names(_) => (0, 0),
             Self::Review(review) => (review.processed, review.total),
+            Self::Video(video) => (video.processed, video.total),
         }
     }
 
@@ -1333,6 +1485,14 @@ impl Session {
             self.points.entry(mode.into()).or_default()
         };
         let prior = point.fragment_limited.unwrap_or(0);
+        let missing = point.video_missing.unwrap_or(0);
+        let uncertain = point.video_uncertain.unwrap_or(0);
+        let conflicting = point.video_conflicting.unwrap_or(0);
+        let incomplete = point.video_incomplete.unwrap_or(0);
+        // Commit diagnostics only with the checkpoint for their scan window.
+        let mut pending_issues = Vec::new();
+        let mut pending_coverage = BTreeMap::new();
+        let mut pending_rebuilds = Vec::new();
         self.index.refresh_budget(false);
         // Leave room for signatures even on volumes with millions of live entries.
         let directory_cap = scope
@@ -1375,6 +1535,44 @@ impl Session {
                     running()?;
                 }
                 let row: Value = serde_json::from_str(&line)?;
+                if fragments && row.get("video_progress").is_some() {
+                    // Nested passes may revisit the entire device. Never move the
+                    // resumable scan cursor or commit pending issues here.
+                    let video: jiyi_core::VideoProgress =
+                        serde_json::from_value(row["video_progress"].clone())?;
+                    if video.total == 0 || video.processed > video.total {
+                        return Err("视频重组进度无效".into());
+                    }
+                    set_scan_stage(ScanStage::Video(video));
+                    continue;
+                }
+                if fragments && row.get("video_issue").is_some() {
+                    let offset = row["video_start"]
+                        .as_u64()
+                        .filter(|&p| p < volume.len && p % 4096 == 0)
+                        .ok_or("大视频起点无效")?;
+                    if point.video_issues.len() + pending_issues.len() < 128 {
+                        let issue = serde_json::from_value(row["video_issue"].clone())?;
+                        let key = volume.base + offset;
+                        pending_issues.push((key, issue));
+                        if let (Some(found), Some(total)) =
+                            (row["video_located"].as_u64(), row["video_total"].as_u64())
+                        {
+                            if found <= total && total > 0 && total <= volume.len {
+                                pending_coverage.insert(key, (found, total));
+                            }
+                        }
+                        if let Some(value) = row.get("rebuild") {
+                            let mut plan: RebuildVideo = serde_json::from_value(value.clone())?;
+                            if !plan.valid(volume.len) {
+                                return Err("视频重建范围无效".into());
+                            }
+                            plan.ranges[0].0 += volume.base;
+                            pending_rebuilds.push(plan);
+                        }
+                    }
+                    continue;
+                }
                 if row.get("position").is_none() {
                     if let Some(limit) = row["limit"].as_str() {
                         return Err(limit.to_owned().into());
@@ -1436,9 +1634,31 @@ impl Session {
                     if observer.is_none() && !directory {
                         POSITION.store(position, Relaxed);
                     }
-                    if fragments && offset > 0 && offset < volume.len {
-                        point.fragment_position = Some(offset);
-                        point.fragment_limited = Some(prior + number(&row, "fragment_limited"))
+                    if fragments && offset > 0 {
+                        set_scan_stage(ScanStage::Main);
+                        point.fragment_position = (offset < volume.len).then_some(offset);
+                        let counter = |prior: u64, key: &str| {
+                            let count = prior.saturating_add(number(&row, key));
+                            (count != 0).then_some(count)
+                        };
+                        point.fragment_limited = counter(prior, "fragment_limited");
+                        point.video_missing = counter(missing, "video_missing");
+                        point.video_uncertain = counter(uncertain, "video_uncertain");
+                        point.video_conflicting = counter(conflicting, "video_conflicting");
+                        point.video_incomplete = counter(incomplete, "video_incomplete");
+                        let grid = number(&row, "fragment_grid");
+                        if grid >= 4096
+                            || !grid.is_multiple_of(512)
+                            || point.fragment_grid.is_some_and(|previous| previous != grid)
+                        {
+                            return Err("碎片扫描对齐已变化，请重新扫描".into());
+                        }
+                        point.fragment_grid = Some(grid);
+                        let bad = number(&row, "unreadable_blocks");
+                        point.unreadable_blocks = (bad > 0).then_some(bad);
+                        point.video_issues.append(&mut pending_issues);
+                        point.video_coverage.append(&mut pending_coverage);
+                        point.rebuilds.append(&mut pending_rebuilds);
                     } else if !lookup && !fragments && end.is_none() {
                         point.position = position
                     }
@@ -1853,6 +2073,19 @@ impl Session {
             result => result,
         }
     }
+    /// Fragment search walks the entire source with its own checkpoint. A
+    /// user-stopped unrestricted scan can start it without losing progress.
+    pub fn fragment_action(&self) -> Option<&'static str> {
+        let point = self.points.get("deep")?;
+        if !point.scope.is_default() || !point.limit_reached.is_empty() {
+            return None;
+        }
+        Some(if point.fragment_position.is_some() {
+            "继续查找碎片与视频"
+        } else {
+            "查找碎片与视频"
+        })
+    }
     pub fn fragments(&mut self) -> Result<()> {
         self.src.verify()?;
         if self
@@ -1870,6 +2103,19 @@ impl Session {
             .ok_or("请先执行全部区域深扫")?
             .fragment_position
             .unwrap_or(0);
+        if start == 0 {
+            let point = self.points.get_mut("deep").unwrap();
+            point.fragment_limited = None;
+            point.video_missing = None;
+            point.video_uncertain = None;
+            point.video_conflicting = None;
+            point.video_incomplete = None;
+            point.video_issues.clear();
+            point.fragment_grid = None;
+            point.unreadable_blocks = None;
+            point.video_coverage.clear();
+            point.rebuilds.clear();
+        }
         COUNT.store(self.index.rows.len() as u64, Relaxed);
         TOTAL.store(self.src.size, Relaxed);
         POSITION.store(start, Relaxed);
@@ -1881,12 +2127,12 @@ impl Session {
             None,
             &mut ScanStage::Main,
         );
+        set_scan_stage(ScanStage::Main);
         self.index.mark_conflicts();
         result?;
         self.src.check()?;
         let p = self.points.get_mut("deep").unwrap();
         p.fragment_position = None;
-        p.fragment_limited = None;
         Ok(())
     }
     pub fn assess(&mut self) -> Result<()> {
@@ -1977,6 +2223,44 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static NEXT: AtomicUsize = AtomicUsize::new(0);
+    #[test]
+    fn fragment_notes_survive_completion_and_legacy_sessions() {
+        let mut point = Point {
+            complete: true,
+            position: 8192,
+            ..Default::default()
+        };
+        let legacy = serde_json::to_value(&point).unwrap();
+        assert!(legacy.get("video_missing").is_none());
+        assert!(legacy.get("video_issues").is_none());
+        let old: Point = serde_json::from_value(legacy).unwrap();
+        assert!(old.fragment_note().is_empty());
+        point.video_missing = Some(1);
+        point.video_uncertain = Some(1);
+        point.video_conflicting = Some(1);
+        point.video_incomplete = Some(1);
+        point
+            .video_issues
+            .push((4096, jiyi_core::VideoIssue::ProbeLimit));
+        let saved: Point = serde_json::from_value(serde_json::to_value(&point).unwrap()).unwrap();
+        saved.validate(8192, "deep").unwrap();
+        assert!(saved.note().contains("索引"));
+        assert!(saved.note().contains("断点"));
+        assert!(saved.note().contains("内容不同"));
+        assert!(saved.note().contains("未定位到全部片段"));
+        assert!(saved.validate(8192, "quick").is_err());
+        assert!(saved.note().contains("4096 字节：帧定位检查量达到上限"));
+        for offset in [0, 4096, 4097, 8192] {
+            point
+                .video_issues
+                .push((offset, jiyi_core::VideoIssue::ReadLimit));
+            assert!(point.validate(8192, "deep").is_err());
+            point.video_issues.pop();
+        }
+        point.fragment_limited = Some(3);
+        assert!(point.validate(8192, "deep").is_err());
+    }
+
     fn temp_source(name: &str, data: &[u8]) -> (PathBuf, Source) {
         let path = std::env::temp_dir().join(format!(
             "jiyi-scan-{}-{}-{name}",

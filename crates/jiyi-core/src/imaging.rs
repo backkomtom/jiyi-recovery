@@ -140,6 +140,29 @@ fn export(action: &str, args: &[String], size: u64, view: Option<disk::View>) ->
     Ok(())
 }
 
+// A new container around frames that are copied unchanged. Kept apart from
+// copy-ranges because the output isn't a plain excerpt of the source.
+fn rebuild(args: &[String], size: u64, view: Option<disk::View>) -> Result<()> {
+    let source = read_only(args.get(3), view)?;
+    let mut data = Vec::new();
+    io::stdin().take(MIB as u64 + 1).read_to_end(&mut data)?;
+    if data.len() > MIB {
+        return Err("重建请求过长".into());
+    }
+    let request: video::rebuild::Request = serde_json::from_slice(&data)?;
+    let fd = args.get(4).ok_or("缺少副本句柄")?.parse::<i32>()?;
+    let output = new_output(&source, fd, libc::O_RDWR)?;
+    let source = Source::new(source, 0, size as usize);
+    let mut pos = 0;
+    let summary = video::rebuild::export(&source, &request, |bytes| {
+        output.write_all_at(bytes, pos)?;
+        pos += bytes.len() as u64;
+        Ok(())
+    })?;
+    println!("{summary}");
+    Ok(())
+}
+
 pub fn run(action: &str, args: &[String], view: Option<disk::View>) -> Result<()> {
     let size = args.get(2).ok_or("缺少镜像长度")?.parse::<u64>()?;
     if size == 0 || size > i64::MAX as u64 {
@@ -147,6 +170,9 @@ pub fn run(action: &str, args: &[String], view: Option<disk::View>) -> Result<()
     }
     if action == "rescue-copy" {
         return rescue::copy(args, size, view);
+    }
+    if action == "rebuild-video" {
+        return rebuild(args, size, view);
     }
     if matches!(action, "copy-ranges" | "verify-ranges") {
         return export(action, args, size, view);

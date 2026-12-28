@@ -952,3 +952,301 @@ fn drawing_sections_package_lengths_and_raw_subtypes_reach_deep_scan() {
     let extensions: Vec<_> = rows.iter().map(|r| r["ext"].as_str().unwrap()).collect();
     assert_eq!(extensions, ["dwg", "rpm", "nef", "arw", "raw"]);
 }
+
+#[test]
+fn rebuild_is_an_explicit_verified_derivative_after_session_reload() {
+    // From an x264 stream: 640x360, one reference order, no B frames.
+    const SPS: &[u8] = &[
+        0x67, 0x42, 0xc0, 0x1e, 0xda, 0x02, 0x80, 0xbf, 0xe5, 0xc0, 0x44, 0x00, 0x00, 0x03, 0x00,
+        0x04, 0x00, 0x00, 0x03, 0x00, 0xc8, 0x3c, 0x58, 0xba, 0x80,
+    ];
+    const PPS: &[u8] = &[0x68, 0xce, 0x0f, 0xc8];
+
+    fn payload(sets: bool, frames: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut nal = |bytes: &[u8]| {
+            out.extend((bytes.len() as u32).to_be_bytes());
+            out.extend(bytes);
+        };
+        if sets {
+            nal(SPS);
+            nal(PPS);
+        }
+        for i in 0..frames {
+            // first_mb 0, slice type 7 or 5, parameter set 0.
+            let (kind, head) = if i == 0 { (0x65, 0x88) } else { (0x41, 0x9a) };
+            let mut slice = vec![kind, head, 0x81];
+            slice.extend((0..3000).map(|n| (n * 7 + i * 13) as u8 | 1));
+            nal(&slice);
+        }
+        out
+    }
+
+    let d = Case::new();
+    let mut data = b"\0\0\0\x10ftypisom\0\0\0\0\0\0\0\0mdat".to_vec();
+    let frames = payload(true, 12);
+    data.extend(&frames);
+    fs::write(d.file("movie.img"), &data).unwrap();
+    d.call(
+        &["scan", "movie.img", "--mode", "deep", "-s", "first.jiyi"],
+        true,
+    );
+    d.call(
+        &[
+            "scan",
+            "movie.img",
+            "--resume",
+            "first.jiyi",
+            "--fragments",
+            "-s",
+            "second.jiyi",
+        ],
+        true,
+    );
+    let list = d.call(&["rebuild-video", "movie.img", "-s", "second.jiyi"], true);
+    assert_eq!(list[0]["video"]["frames"], 12);
+    assert_eq!(list[0]["needs_reference"], false);
+    assert_eq!(fs::read_dir(&d.0).unwrap().count(), 3);
+    let args = [
+        "rebuild-video",
+        "movie.img",
+        "-s",
+        "second.jiyi",
+        "1",
+        "-o",
+        ".",
+        "--fps",
+        "25/1",
+    ];
+    let mut invalid = args;
+    invalid[8] = "1/0";
+    d.call(&invalid, false);
+    assert_eq!(fs::read_dir(&d.0).unwrap().count(), 3);
+    let info = d.call(&args, true).remove(0);
+    assert_eq!(info["derived"], true);
+    assert_eq!(info["rate"], serde_json::json!([25, 1]));
+    let root = Path::new(info["directory"].as_str().unwrap());
+    let movie = fs::read(root.join(info["path"].as_str().unwrap())).unwrap();
+    assert!(movie.ends_with(&frames));
+    d.call(
+        &["verify", root.join("manifest.json").to_str().unwrap()],
+        true,
+    );
+    assert_eq!(fs::read(d.file("movie.img")).unwrap(), data);
+}
+
+#[test]
+fn uncertain_ranges_and_scan_digest_are_enforced_before_publication() {
+    let d = Case::new();
+    d.scan();
+    let session = fs::read_to_string(d.file("case.jiyi")).unwrap();
+    let header = session.lines().next().unwrap();
+    let data = fs::read(d.file("disk.img")).unwrap();
+    let hash = format!(
+        "{:x}",
+        Sha256::digest([&data[512..544], &data[64..96]].concat())
+    );
+    let write = |offset, digest: &str| {
+        let row = serde_json::json!({"id":1,"name":"recovered.bin","mode":"deep","ranges":[[512,32],[64,32]],"grade":"D","why":"碎片重组","time":0,"uncertain":[[offset,12]],"scan_sha256":digest});
+        fs::write(
+            d.file("review.jiyi"),
+            seal_session(format!("{header}\n{row}\n"), 1),
+        )
+        .unwrap();
+    };
+    write(60, &hash);
+    d.call(&["list", "disk.img", "-s", "review.jiyi"], false);
+    let export = [
+        "recover",
+        "disk.img",
+        "-s",
+        "review.jiyi",
+        "-o",
+        ".",
+        "--all",
+    ];
+    write(20, &"0".repeat(64));
+    let failed = d.call(&export, false);
+    assert_eq!(failed[0]["failed"], 1);
+    assert_eq!(failed[0]["written"], 0);
+    write(20, &hash);
+    let result = d.call(&export, true);
+    let root = Path::new(result[0]["directory"].as_str().unwrap());
+    let report = fs::read_to_string(root.join("report.html")).unwrap();
+    assert!(report.contains("20+12"));
+    assert_eq!(result[0]["warnings"], 1);
+}
+
+#[test]
+fn fragment_search_keeps_an_interrupted_deep_checkpoint() {
+    let d = Case::new();
+    d.scan();
+    let saved = fs::read_to_string(d.file("case.jiyi")).unwrap();
+    let mut header: Value = serde_json::from_str(saved.lines().next().unwrap()).unwrap();
+    header["position"] = 4096.into();
+    header["complete"] = false.into();
+    header["checkpoints"]["deep"]["position"] = 4096.into();
+    header["checkpoints"]["deep"]["complete"] = false.into();
+    let row = saved.lines().nth(1).unwrap();
+    fs::write(
+        d.file("stopped.jiyi"),
+        seal_session(format!("{header}\n{row}\n"), 1),
+    )
+    .unwrap();
+    d.call(
+        &[
+            "scan",
+            "disk.img",
+            "--resume",
+            "stopped.jiyi",
+            "--fragments",
+            "-s",
+            "joined.jiyi",
+        ],
+        true,
+    );
+    let saved = fs::read_to_string(d.file("joined.jiyi")).unwrap();
+    let header: Value = serde_json::from_str(saved.lines().next().unwrap()).unwrap();
+    let deep = &header["checkpoints"]["deep"];
+    assert_eq!(deep["position"], 4096);
+    assert_eq!(deep["complete"], false);
+    assert!(deep.get("fragment_position").is_none());
+    assert_eq!(
+        d.call(&["scan", "disk.img", "--resume", "joined.jiyi"], true)
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn trashinfo_without_a_directory_remains_a_separate_searchable_clue() {
+    let d = Case::new();
+    let record = b"[Trash Info]\nPath=/home/user/%E6%A1%8C%E9%9D%A2/clip%201.mp4\nDeletionDate=2026-12-28T16:34:24\n";
+    let mut image = vec![0; 1024 * 1024 - 6];
+    image.extend(record);
+    image.resize(image.len() + 512, 0);
+    fs::write(d.file("disk.img"), image).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_jiyi-recover"))
+        .args([
+            "--live",
+            "--agree",
+            "scan",
+            "disk.img",
+            "--mode",
+            "deep",
+            "-s",
+            "full.jiyi",
+        ])
+        .current_dir(&d.0)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--fragments"));
+    let row: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(row["ext"], "trashinfo");
+    assert_eq!(row["size"], record.len());
+    assert_eq!(row["path_state"], "unknown");
+    assert!(row["why"].as_str().unwrap().contains("桌面/clip 1.mp4"));
+    let preview = d.call(&["preview", "disk.img", "-s", "full.jiyi", "1"], true);
+    assert!(preview[0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("桌面/clip 1.mp4"));
+    let rows = d.call(&["scan", "disk.img", "--types", "trashinfo"], true);
+    assert_eq!(rows.len(), 1);
+    assert!(d
+        .call(&["scan", "disk.img", "--types", "mp4"], true)
+        .is_empty());
+}
+
+#[test]
+fn cleared_trash_uses_the_sidecar_in_quick_and_filtered_name_lookup() {
+    // Small ext4 volume. Inodes 14 and 15 are free. The deleted sidecar's
+    // i_size and extent count were cleared, but its first extent remains.
+    const BS: usize = 1024;
+    let mut image = vec![0u8; BS * 65];
+    let sb = &mut image[BS..2 * BS];
+    sb[4] = 65;
+    sb[20] = 1;
+    sb[32] = 64;
+    sb[40] = 32;
+    sb[96] = 64;
+    sb[56..58].copy_from_slice(&0xef53u16.to_le_bytes());
+    let desc = &mut image[2 * BS..];
+    desc[0] = 3;
+    desc[4] = 4;
+    desc[8] = 5;
+    image[3 * BS..3 * BS + 2].copy_from_slice(&0x1fffu16.to_le_bytes());
+    image[4 * BS..4 * BS + 2].copy_from_slice(&0x1fffu16.to_le_bytes());
+    let record = b"[Trash Info]\nPath=/home/user/%E6%A1%8C%E9%9D%A2/report.vcf\nDeletionDate=2026-12-28T16:34:24\n";
+    for (id, block) in [(2, 10), (11, 11), (12, 12), (13, 13), (14, 14), (15, 15)] {
+        let at = 5 * BS + (id - 1) * 128;
+        let node = &mut image[at..at + 128];
+        if id < 14 {
+            node[1] = 0x40;
+            node[5] = 4;
+            node[26] = 2;
+            node[40] = block;
+        } else {
+            node[1] = 0x80;
+            node[20] = 1;
+            node[34] = 8;
+            node[40..42].copy_from_slice(&0xf30au16.to_le_bytes());
+            node[44] = 4;
+            node[56] = 1;
+            node[60] = block;
+            if id == 14 {
+                node[4] = CONTACT.len() as u8;
+                node[42] = 1;
+            }
+        }
+    }
+    fn entry(b: &mut [u8], id: u8, name: &str, kind: u8) {
+        let n = b.len() as u16;
+        b[0] = id;
+        b[4..6].copy_from_slice(&n.to_le_bytes());
+        b[6] = name.len() as u8;
+        b[7] = kind;
+        b[8..8 + name.len()].copy_from_slice(name.as_bytes());
+    }
+    entry(&mut image[10 * BS..11 * BS], 11, ".Trash-1000", 2);
+    entry(&mut image[11 * BS..11 * BS + 16], 12, "info", 2);
+    entry(&mut image[11 * BS + 16..12 * BS], 13, "files", 2);
+    entry(
+        &mut image[12 * BS..13 * BS],
+        15,
+        "report.1.vcf.trashinfo",
+        1,
+    );
+    entry(&mut image[13 * BS..14 * BS], 14, "report.1.vcf", 1);
+    image[14 * BS..14 * BS + CONTACT.len()].copy_from_slice(CONTACT);
+    image[15 * BS..15 * BS + record.len()].copy_from_slice(record);
+    let d = Case::new();
+    fs::write(d.file("trash.img"), &image).unwrap();
+    for args in [
+        vec!["--mode", "quick"],
+        vec!["--mode", "free", "--types", "vcf"],
+        vec!["--mode", "deep", "--types", "vcf"],
+    ] {
+        let mut cmd = vec!["scan", "trash.img"];
+        cmd.extend(args);
+        let rows = d.call(&cmd, true);
+        assert_eq!(rows.len(), 1, "{cmd:?}: {rows:?}");
+        assert_eq!(
+            rows[0]["name"], "home/user/桌面/report.vcf",
+            "{cmd:?}: {rows:?}"
+        );
+        assert_eq!(rows[0]["alternates"][0], ".Trash-1000/files/report.1.vcf");
+        assert_eq!(rows[0]["grade"], "C");
+        assert!(rows[0]["why"].as_str().unwrap().contains("原名待核对"));
+        assert!(rows[0]["why"]
+            .as_str()
+            .unwrap()
+            .contains("2026-12-28T16:34:24"));
+    }
+    // Reallocated metadata must not relabel the original data.
+    image[3 * BS + 1] |= 1 << 6;
+    fs::write(d.file("trash.img"), &image).unwrap();
+    let rows = d.call(&["scan", "trash.img", "--mode", "quick"], true);
+    assert_eq!(rows[0]["name"], ".Trash-1000/files/report.1.vcf");
+}

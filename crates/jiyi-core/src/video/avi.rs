@@ -2,7 +2,7 @@
 //! chunk's stream id, position and size, regardless of the video codec.
 use super::*;
 
-fn media_start(data: &[u8], size: usize) -> Option<usize> {
+pub(super) fn media_start(data: &[u8], size: usize) -> Option<usize> {
     if !data.starts_with(b"RIFF") || data.get(8..12)? != b"AVI " {
         return None;
     }
@@ -31,7 +31,7 @@ fn media_start(data: &[u8], size: usize) -> Option<usize> {
     None
 }
 
-fn rows(index: &[u8], base: usize, end: usize) -> Option<Vec<(usize, usize)>> {
+pub(super) fn rows(index: &[u8], base: usize, end: usize) -> Option<Vec<(usize, usize)>> {
     if !index.len().is_multiple_of(16) || index.len() / 16 > MAX_SAMPLES {
         return None;
     }
@@ -66,7 +66,7 @@ fn matches(header: &[u8], row: &[u8]) -> bool {
     header[..4] == row[..4] && le(header, 4) == le(row, 12)
 }
 
-pub(super) fn recover(data: &[u8], budget: &mut usize) -> Option<Join> {
+pub(super) fn recover(mut data: &[u8], budget: &mut usize) -> Option<Join> {
     let size = 8 + le(data, 4);
     let base = media_start(data, size)?;
     let end = base + le(data, base - 4);
@@ -97,7 +97,7 @@ pub(super) fn recover(data: &[u8], budget: &mut usize) -> Option<Join> {
         size,
         fixed: vec![(0, base + 4, 0), (end, size, gap)],
     };
-    let shifts = plan.match_headers(data, &entries, 8, budget, |block, headers, left| {
+    let shifts = plan.match_headers(&mut data, &entries, 8, budget, |block, headers, left| {
         *left = left.saturating_sub(headers.len() * 16);
         *left > 0
             && headers.iter().all(|&(pos, i)| {
@@ -118,5 +118,6 @@ pub(super) fn recover(data: &[u8], budget: &mut usize) -> Option<Join> {
         kind: "avi".into(),
         proof: "AVI 索引与各媒体块的标识、位置和长度吻合，需播放核对画面和声音",
         grade: "C",
+        uncertain: Vec::new(),
     })
 }

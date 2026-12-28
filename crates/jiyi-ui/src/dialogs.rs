@@ -178,6 +178,7 @@ pub enum ConfirmAction {
         restart: bool,
     },
     Assess,
+    Fragments,
     LogExport {
         path: PathBuf,
     },
@@ -186,6 +187,7 @@ pub enum ConfirmAction {
 
 #[allow(dead_code)]
 pub enum TargetPurpose {
+    Rebuild(usize),
     Export {
         report_only: bool,
         streams: bool,
@@ -714,15 +716,7 @@ impl App {
             self.close_modal();
         }
         ui.add_space(8.0);
-        let (
-            pending,
-            deep_ready,
-            fragment_running,
-            has_volumes,
-            any_selected,
-            has_focus,
-            batch_ready,
-        ) = {
+        let (pending, fragment_action, has_volumes, any_selected, has_focus, batch_ready) = {
             match &self.session {
                 Some(s) => {
                     let pending: u64 = s
@@ -730,27 +724,20 @@ impl App {
                         .values()
                         .map(|p| p.regions.len().saturating_sub(p.reviewed) as u64)
                         .sum();
-                    let deep = s.points.get("deep").is_some_and(|p| {
-                        p.scope.is_default() && (p.complete || p.fragment_position.is_some())
-                    });
-                    let frag = s
-                        .points
-                        .get("deep")
-                        .is_some_and(|p| p.fragment_position.is_some());
                     (
                         pending,
-                        deep,
-                        frag,
+                        s.fragment_action(),
                         !s.volumes().is_empty(),
                         s.index.rows.iter().any(|h| h.selected != 0),
                         self.list.focus.is_some(),
                         s.can_continue_batch(),
                     )
                 }
-                None => (0, false, false, false, false, false, false),
+                None => (0, None, false, false, false, false),
             }
         };
         let mut click: Option<&'static str> = None;
+        let mut rebuild = None;
         let section = |ui: &mut Ui, title: &str| {
             ui.add_space(6.0);
             text(ui, title, 12.0, Weight::Medium, pal.text_muted);
@@ -818,17 +805,13 @@ impl App {
                 section(ui, "碎片与分批");
                 row(ui, 8.0, |ui| {
                     let h2 = ((ui.available_width() - 8.0) * 0.5).max(120.0);
-                    let flabel = if fragment_running {
-                        "继续查找碎片与视频"
-                    } else {
-                        "查找碎片与视频"
-                    };
+                    let flabel = fragment_action.unwrap_or("查找碎片与视频");
                     if Btn::secondary(flabel)
                         .icon(Icon::Layers)
                         .height(38.0)
                         .size(12.6)
                         .min_width(h2)
-                        .enabled(deep_ready)
+                        .enabled(fragment_action.is_some())
                         .show(ui, cx)
                         .clicked()
                     {
@@ -848,11 +831,54 @@ impl App {
                 });
                 text(
                     ui,
-                    "完成不限类型和对齐的全区深扫后可重组碎片。当前批次结果已满时可分批续扫。",
+                    "不限类型和对齐的全区深扫完成或停止后，可单独查找碎片。结果已满时请先分批续扫。",
                     11.5,
                     Weight::Regular,
                     pal.text_faint,
                 );
+                if let Some(point) = self
+                    .session
+                    .as_ref()
+                    .and_then(|s| s.points.get("deep"))
+                    .filter(|p| !p.rebuilds.is_empty())
+                {
+                    section(ui, "尝试重建视频索引");
+                    body_text(
+                        ui,
+                        &pal,
+                        "尝试保留 AAC 原声。无法确认音轨时只保存画面，缺少帧率时按 30 帧/秒处理。",
+                        12.0,
+                        pal.text_soft,
+                    );
+                    for (i, plan) in point.rebuilds.iter().enumerate() {
+                        let start = plan.ranges[0].0;
+                        if plan.width == 0 {
+                            body_text(
+                                ui,
+                                &pal,
+                                &format!("#{} · 偏移 {start} · 需通过命令行提供参考索引", i + 1),
+                                12.0,
+                                pal.text_muted,
+                            );
+                            continue;
+                        }
+                        let label = format!(
+                            "重建 #{} · {}×{} · {} 帧 · 偏移 {start}",
+                            i + 1,
+                            plan.width,
+                            plan.height,
+                            plan.frames
+                        );
+                        if Btn::secondary(&label)
+                            .height(36.0)
+                            .size(12.6)
+                            .show(ui, cx)
+                            .clicked()
+                        {
+                            rebuild = Some(i);
+                        }
+                    }
+                }
                 section(ui, "设备与报告");
                 row(ui, 8.0, |ui| {
                     let h2 = ((ui.available_width() - 8.0) * 0.5).max(120.0);
@@ -918,6 +944,11 @@ impl App {
                 }
             });
         });
+        if let Some(index) = rebuild {
+            self.modal = None;
+            self.modal_taken = false;
+            actions::choose_rebuild_dir(self, index);
+        }
         if let Some(c) = click {
             self.modal = None;
             self.modal_taken = false;

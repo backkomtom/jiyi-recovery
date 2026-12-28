@@ -759,6 +759,10 @@ pub enum JobDone {
     Wps {
         result: Result<Session>,
     },
+    Rebuild {
+        session: Session,
+        result: Result<serde_json::Value>,
+    },
     Export {
         session: Session,
         result: Result<serde_json::Value>,
@@ -1754,6 +1758,12 @@ impl App {
             h.alternates.join("\n    "),
             h.ranges
         );
+        if !h.uncertain.is_empty() {
+            self.preview.basis.push_str(&format!(
+                "\n\n待核对区间（文件内偏移与长度，单位为字节）\n    {:?}",
+                h.uncertain
+            ));
+        }
         self.preview.text = "正在读取预览…".into();
         self.preview.hex.clear();
         crate::actions::spawn_session(

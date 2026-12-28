@@ -21,6 +21,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 便携版 legal/。源码中的汇总文件为 assets/legal/third-party-full.txt。
 
 （一）恢复内核与数据处理（jiyi-core / jiyi-app / jiyi-cli / jiyi-device）
+  oxideav-aac / oxideav-core（AAC 码流解析）            MIT
   serde / serde_json / serde_core / serde_derive      MIT OR Apache-2.0
   itoa / zmij 等序列化辅助                              MIT OR Apache-2.0 / MIT
   sha2 / sha1 / digest / hmac / blake2 / pbkdf2       MIT OR Apache-2.0

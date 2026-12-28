@@ -279,6 +279,7 @@ pub(super) fn recover(data: &[u8], budget: &mut usize) -> Option<Join> {
                 ranges,
                 kind: "ts".into(),
                 grade: "C",
+                uncertain: Vec::new(),
                 proof: "MPEG-TS 节目表 CRC、视频 PES 与包计数连续，缺少文件尾标记，请核对时长",
             });
         }

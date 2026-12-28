@@ -249,6 +249,7 @@ pub(super) fn recover(data: &[u8], budget: &mut usize) -> Option<Join> {
         ranges: choice?,
         kind: index.kind,
         grade: "C",
+        uncertain: Vec::new(),
         proof: "有限 Segment、SimpleBlock 边界与尾部 Cues 指向一致，请播放核对",
     })
 }

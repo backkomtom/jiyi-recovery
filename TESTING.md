@@ -55,19 +55,35 @@ git diff --exit-code -- assets/legal/third-party-full.txt
 
 ```sh
 cargo test --locked -p jiyi-core video::tests
+cargo test --locked -p jiyi-core video::rebuild
+cargo test --locked -p jiyi-core reassembly::
+cargo test --locked -p jiyi-engine --test protocol
+cargo test --locked -p jiyi-cli --test desktop rebuild_is_an_explicit
+cargo test --locked -p jiyi-cli --test desktop uncertain_ranges
 cargo test --locked -p jiyi-core carve::documents::tests
 cargo test --locked -p jiyi-core office_main_part
 cargo test --locked -p jiyi-cli --test desktop deep_scan_follows_pdf
 cargo test --locked -p jiyi-app search_terms
 ```
 
-- 视频用例构造 AVC 和 HEVC 样本表，覆盖前置和后置索引、固定和可变样本大小、1、2 和 4 字节 NAL 长度、双空洞、帧内边界及伪索引。按返回区间拼出的字节须与原件完全一致。重复块导致多解、无法定位断点、索引截断或工作预算耗尽时应放弃重组。
+- 视频用例构造 AVC 和 HEVC 样本表，覆盖前置和后置索引、固定和可变样本大小、1、2 和 4 字节 NAL 长度、双空洞、帧内边界及伪索引。按返回区间拼出的字节须与原件完全一致。局部正向重组无法唯一确定时，检查全源定位是否返回 D 级候选或受限原因。
+- 重建测试核对 HEVC 帧率、单声道与双声道 AAC 包偏移、原始媒体字节，以及音频截断或帧率不匹配时仅保留画面。实测可从带 AAC 的合成视频中移除尾部索引，执行全区深扫、碎片查找和重建，对比解码后的原始画面与 PCM 摘要。
 - 多 `mdat` 用例检查解码顺序与文件内偏移顺序不同的情况。分片 MP4 测试依次修改片段序号、解码时间、媒体偏移和尾索引，任一检查失败都应放弃重组。传统 AVI 用例跨 18 个空洞，并验证篡改 `idx1` 流标识后拒绝拼接。
 - 文档用例覆盖 PDF 交叉引用表与流、流内结束标记、跨读取窗口的增量保存、错误修订链、相邻文件、RTF 二进制段、Office 主部件冲突和 WPS 备份误判。检索用例核对全半角、曾用名、多关键词及补找原名后的缓存刷新。
 - TS 用例跨两个空洞，复核节目表 CRC、PES、连续计数、重复块和预算耗尽。MKV/WebM 用例要求有限段、可达的 Cues 和可复核的 SimpleBlock 边界。实机验收可用 FFmpeg 将短片转为 MPEG-TS、Matroska 和 WebM，在 TS 插入两处空洞，在 MKV/WebM 的 SimpleBlock 内插入一处，再逐字节比对并完整解码。
 - `deep_scans_directories_within_scope_and_merges_identical_content` 在 F2FS 中检查全区预扫、纯目录筛选、混选、范围排除、断点、去重和无目录时的行为。对照空闲块模式确认不会加入仅靠目录的文件。`catalog_tests` 逐项核对分组、别名、特征类型与目录类型。
 - SQLite WAL 用例覆盖两种校验字序、盐值失配、损坏帧、未提交帧与截断。用真实 SQLite 连接开启 WAL，提交后在关闭连接前保存日志副本，篡改末帧后应只找回前一个提交点。另测 JPEG 目录越界、TIFF 子目录循环、无标签 MP3 短帧、7z 次头损坏及不完整的 DXF 和 STEP。
-- 实机补充验收可用自行拍摄的短视频副本，分别在两个 4096 字节对齐位置插入整块填充，保存为测试镜像。执行深扫并保存会话，再执行 `jiyi-recover scan 测试.img --resume 初扫.jiyi --fragments -s 重组.jiyi`。若得到重组候选，导出后用 `cmp` 比较原件并完整播放。视频重组保留正向物理区间，读取窗口为 128 MiB，累计间隙最多 32 MiB，最多 64 段。
+- 实机补充验收可用自行拍摄的短视频副本，分别在两个 4096 字节对齐位置插入整块填充，保存为测试镜像。执行深扫并保存会话，再执行 `jiyi-recover scan 测试.img --resume 初扫.jiyi --fragments -s 重组.jiyi`。若得到重组候选，导出后用 `cmp` 比较原件并完整播放。视频的正向重组路径使用 128 MiB 常规窗口，大型单 `mdat` 视频按需读取，累计间隙最多 32 MiB，最多 64 段。
+
+- 大文件测试用稀疏镜像将 MP4 尾索引放在 1 GiB 之后，确认 8 MiB 的读取预算可完成重组。将切片内的空隙改为无法区分的内容、额外破坏一块、移除索引或减少预算，分别检查放弃重组和原因提示。
+- 乱序大视频回归以 8 MiB 为逻辑单元，按逆序写入稀疏镜像，物理起点之间额外相隔 4 KiB。核对所有输出区间的逻辑顺序、实际地址和尾部长度。复制完整单元及尾部索引后应仍可重组。在中间单元及尾部副本的帧头以外分别改变一个字节，单处冲突应出现 2 个 D 级候选，两处冲突应出现 4 个，每个候选的扫描摘要应与对应导出文件一致。检查输出最多 8 个候选，复核未确定的切点范围。检查主扫描进度、视频各阶段进度和速率，途中停止并续扫，核实主断点仍指向未处理完的扫描窗口。移除唯一可匹配的样本头，确认报告片段未定位完整。可用完整视频副本再做一次乱序测试，使用独立原件比对导出的文件。同一单元加入 36 处仅前三个样本匹配的残缺副本，应能排除残缺位置。检查失败时会话中的 video_issues 是否记录起始字节和具体原因，重跑时应清除上轮诊断。
+- 反向两段重组回归将 PNG 的 IDAT 或 ZIP 成员从 4 KiB 边界切开，先写尾部再写头部，验证唯一匹配、CRC 损坏、重复尾部和预算耗尽。实际办公文档可在压缩成员内切开，验证重组后扩展名及完整字节内容。
+
+## 回收站和扫描后引导
+
+- 运行 cargo test -p jiyi-core trash 和 cargo test -p jiyi-cli --test desktop trash，覆盖中文百分号编码、GB18030、畸形路径、跨窗口的独立记录、ext4 清空后配对和块被重新分配。
+- 在麒麟或 UOS 的测试卷中将两个目录的同名文件移入回收站。核对清空前后的原路径、回收站曾用名、移入时间和内容摘要。清空后仅剩独立记录时，在结果里搜索 trashinfo 或原名关键词并查看预览。
+- 默认全区深扫分别完成和主动停止，检查结果框可直接启动查找碎片与视频，也可以选择查看结果。验证定向扫描提示重置范围，结果已满时优先显示限制。保存碎片会话并重新载入，确认主深扫断点仍可用。
 
 ## 离屏界面与动效
 
@@ -110,8 +126,8 @@ JIYI_REDUCE_MOTION=1 cargo test --locked -p jiyi-ui --test interact -- --test-th
 本地检查已生成的文件时，以下示例采用 `dist/` 下的 x86_64 安装包。其他目标使用对应的实际文件名。`xtask inspect` 读取包结构和 ELF 头，签名检查按[签名与发布更新](docs/BUILDING.md#签名与发布更新)执行。
 
 ```sh
-cargo xtask inspect dist/jiyi-recovery_0.1.6-1_amd64.deb
-dpkg-deb -f dist/jiyi-recovery_0.1.6-1_amd64.deb Package Version Architecture Depends
+cargo xtask inspect dist/jiyi-recovery_0.2.0-1_amd64.deb
+dpkg-deb -f dist/jiyi-recovery_0.2.0-1_amd64.deb Package Version Architecture Depends
 cd dist
 sha256sum --check SHA256SUMS
 ```
@@ -130,7 +146,7 @@ jiyi-recover --version
 jiyi-recover accept-license
 ```
 
-两条版本命令应输出 `0.1.6`。阅读并同意协议后，执行 `jiyi-recover --agree self-test` 和 `jiyi-recover --live --agree self-test`。便携版在解压目录中执行 `./jiyi-live/start.sh --cli --agree self-test`。Linux 自检会核对引擎已知摘要及设备枚举，JSON 中 `passed` 应为 `true`，失败返回码为 6。对照 `arch` 和 `byte_order` 确认目标，另记录 `memory_available`、`index_budget` 与 `session_format`。MIPS64 两种字节序可能得到相同的 `uname -m`，需结合 `readelf` 和自检输出判断。
+两条版本命令应输出 `0.2.0`。阅读并同意协议后，执行 `jiyi-recover --agree self-test` 和 `jiyi-recover --live --agree self-test`。便携版在解压目录中执行 `./jiyi-live/start.sh --cli --agree self-test`。Linux 自检会核对引擎已知摘要及设备枚举，JSON 中 `passed` 应为 `true`，失败返回码为 6。对照 `arch` 和 `byte_order` 确认目标，另记录 `memory_available`、`index_budget` 与 `session_format`。MIPS64 两种字节序可能得到相同的 `uname -m`，需结合 `readelf` 和自检输出判断。
 
 ### 启动与设置
 

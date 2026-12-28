@@ -63,7 +63,7 @@ pub fn preset(s: Scenario, fs: &str, quick: bool, free: bool) -> Preset {
             "quick",
             false,
             "查看回收站目录和历史名称",
-            "可按删除前的文件类型和大小缩小范围。",
+            "深扫后可搜索 trashinfo，预览原路径和移入时间。",
         ),
         Recursive => (
             "rm -rf 删除",

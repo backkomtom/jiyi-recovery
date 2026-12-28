@@ -101,6 +101,7 @@ pub const SIGNATURES: &[(&[u8], &str)] = &[
         "doc xls ppt wps et dps ole msg vsd",
     ),
     (b"%PDF-", "pdf ai"),
+    (b"[Trash Info]", "trashinfo"),
     (b"BOOKMOBI", "mobi"),
     (b"%!PS-Adobe-", "eps ai"), (b"solid ", "stl"), (b"solid\n", "stl"), (b"solid\r\n", "stl"),
     (b"#!AMR\n", "amr"), (b"#!AMR-WB\n", "amr"),
@@ -330,7 +331,7 @@ pub fn parse_bytes(text: &str, label: &str) -> Result<Option<u64>, String> {
 }
 
 #[allow(dead_code)]
-pub const GROUPS:[(&str,&str);12]=[
+pub const GROUPS:[(&str,&str);13]=[
  ("全部类型",""),
  ("文档","doc docx docm dot dotx dotm ole wps wpt uot uof odt ott ofd pdf rtf txt md epub xps oxps pages mobi fb2 caj odm oth otm sxw sxg stw djvu"),
  ("表格","xls xlsx xlsm xlsb xlt xltx xltm et ett uos ods ots csv tsv numbers odc sxc stc xlam"),
@@ -342,7 +343,8 @@ pub const GROUPS:[(&str,&str);12]=[
  ("设计与图纸","dwg dxf step stp vsd vsdx vsdm odg odf ai eps cdr skp obj stl blend glb 3mf kmz kml gpx xmind ora kra otg sxd sxm std idml qgz ggb sketch tcx dae x3d amf landxml graphml gexf drawio mm pnml qgs"),
  ("数据库","sqlite sqlite3 wal db db3 sql mdb accdb odb dbf npy npz"),
  ("邮件与日程","eml msg mbox pst ost vcf ics"),
- ("网页与代码","html htm xml json css js tsx py c cpp go rs java yaml yml sh log ini conf plist rss atom opml xbel tmx xliff ui qrc resx sb2 sb3 woff woff2 ttf otf")];
+ ("网页与代码","html htm xml json css js tsx py c cpp go rs java yaml yml sh log ini conf plist rss atom opml xbel tmx xliff ui qrc resx sb2 sb3 woff woff2 ttf otf"),
+ ("回收站记录","trashinfo")];
 
 const OFFICE_TYPES: &str = "wps et dps wpt ett dpt uot uos uop uof doc docx docm dot dotx dotm xls xlsx xlsm xlsb xlam xlt xltx xltm ppt pptx pptm ppam pps ppsx ppsm potx potm odt ods odp rtf pdf ofd csv txt";
 

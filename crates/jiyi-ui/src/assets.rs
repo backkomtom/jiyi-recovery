@@ -175,6 +175,7 @@ impl Icon {
             9 => (Self::Stack, p.success),
             10 => (Self::Clock, p.accent),
             11 => (Self::FileCode, p.accent),
+            12 => (Self::Clock, p.text_muted),
             _ => (Self::FileGeneric, p.text_muted),
         }
     }

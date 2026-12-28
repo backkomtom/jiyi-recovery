@@ -668,6 +668,11 @@ fn full_scan_preview_export_verify_flow() {
     let n = d.app().session.as_ref().unwrap().index.rows.len();
     println!("scan hits = {n}");
     assert!(n >= 1, "深度扫描应至少找到 vcf");
+    assert!(matches!(d.app().modal.as_ref().map(|m| &m.kind),
+        Some(ModalKind::Confirm(dialog)) if dialog.confirm == "查找碎片与视频"));
+    d.click_label("查看结果");
+    d.settle(12);
+    assert!(d.app().modal.is_none() && d.app().job.is_none());
 
     // 点击第一行预览
     d.click(600.0, 285.0);
@@ -2458,6 +2463,50 @@ fn about_live_mode_leaves_online_actions_and_settings_inactive() {
 }
 
 #[test]
+fn stopped_scan_prompt_runs_fragment_search_on_request() {
+    use jiyi_ui::app::{JobDone, SessionOp};
+    let engine = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/jiyi-recover");
+    if !engine.exists() {
+        eprintln!("跳过：请先构建 jiyi-cli");
+        return;
+    }
+    std::env::set_var("JIYI_ENGINE", &engine);
+    let tmp = std::env::temp_dir().join(format!("jiyi-fragment-prompt-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let src = Source::open(&sample_image(&tmp), false, Access::Desktop).unwrap();
+    let mut session = Session::new(src);
+    session.mode = "deep".into();
+    session.points.entry("deep".into()).or_default().position = 4096;
+    let mut d = Driver::new(move |app| {
+        app.finish_job(
+            JobDone::Session {
+                session,
+                op: SessionOp::Scan {
+                    mode: "deep".into(),
+                    restart: false,
+                },
+                result: Ok(()),
+            },
+            &app.ctx.clone(),
+        );
+    });
+    d.settle(14);
+    assert!(d.app().job.is_none());
+    d.click_label("查找碎片与视频");
+    wait_until(&mut d, "确认后运行碎片查找", |app| {
+        app.job.is_none()
+            && app
+                .logs
+                .iter()
+                .any(|l| l.event == "查找碎片与视频" && l.detail == "完成")
+    });
+    let point = &d.app().session.as_ref().unwrap().points["deep"];
+    assert_eq!(point.position, 4096);
+    assert!(!point.complete);
+    std::fs::remove_dir_all(tmp).unwrap();
+}
+
+#[test]
 fn interrupted_scan_keeps_the_workers_lookup_result_without_restarting() {
     use jiyi_ui::app::{JobDone, SessionOp};
 
@@ -2500,7 +2549,7 @@ fn interrupted_scan_keeps_the_workers_lookup_result_without_restarting() {
         assert_eq!(app.view_kind(), ViewKind::Results);
         assert_eq!(app.session.as_ref().unwrap().notice, notice);
         assert!(
-            matches!(app.take_modal(), Some(ModalKind::Message(message)) if message.body.contains(notice))
+            matches!(app.take_modal(), Some(ModalKind::Confirm(message)) if message.body.contains(notice) && message.confirm == "查找碎片与视频" && message.cancel == "查看结果")
         );
     }
     let _ = std::fs::remove_dir_all(tmp);
@@ -3921,4 +3970,49 @@ fn filter_preview_respects_search_selection_and_present_scope() {
     assert_eq!(app.list.ids.len(), draft.preview.1);
     assert_eq!(app.list.ids, vec![0, 1, 5]);
     let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[test]
+fn rebuild_picker_preserves_the_recovery_selection() {
+    use jiyi_ui::filepick::PickPurpose;
+    let tmp = jiyi_app::private_dir(&std::env::temp_dir(), "jiyi-rebuild-tools").unwrap();
+    let root = tmp.clone();
+    let mut d = Driver::new(move |app| {
+        let mut s = demo_session(&root);
+        s.mode = "deep".into();
+        let point = s.points.entry("deep".into()).or_default();
+        point.complete = true;
+        point.position = s.src.size;
+        point.rebuilds.push(jiyi_app::RebuildVideo {
+            ranges: [(48, 10240)],
+            frames: 75,
+            width: 320,
+            height: 240,
+        });
+        app.session = Some(s);
+        app.in_results = true;
+        app.has_scan = true;
+        app.list.dirty = true;
+        app.open_modal(ModalKind::Tools);
+    });
+    d.settle(24);
+    d.click_label("重建 #1 · 320×240 · 75 帧 · 偏移 48");
+    d.settle(16);
+    let Some(ModalKind::Picker(picker)) = d.app_mut().take_modal() else {
+        panic!("应打开重建视频保存目录选择器");
+    };
+    assert!(matches!(picker.purpose, PickPurpose::RebuildDir(0)));
+    jiyi_ui::actions::finish_pick(d.app_mut(), picker.purpose, None);
+    let session = d.app().session.as_ref().unwrap();
+    assert_eq!(
+        session
+            .index
+            .rows
+            .iter()
+            .filter(|h| h.selected == 1)
+            .count(),
+        2
+    );
+    assert!(!d.app().busy());
+    std::fs::remove_dir_all(tmp).unwrap();
 }

@@ -886,8 +886,9 @@ pub fn recover(src: &Source, action: &str, targets: &HashMap<usize, usize>) -> R
                 info.proof.push_str("，其他时间的名称待核对");
             }
         }
-        let trashed = info.apply_trash(&trash);
-        let live = hit.deleted == 0 && hit.journal_only.is_none() && !trashed;
+        let allocated = hit.deleted == 0 && hit.journal_only.is_none();
+        let trashed = info.apply_trash(&trash, allocated);
+        let live = allocated && trashed.is_none();
         if info.state == "unknown" && (live || only_matches || hit.residual) {
             continue;
         }
@@ -896,8 +897,16 @@ pub fn recover(src: &Source, action: &str, targets: &HashMap<usize, usize>) -> R
             ranges = vec![(at, length)];
         }
         let mut evidence = hit.evidence.clone();
-        if trashed {
-            evidence = "回收站文件与 .trashinfo 的原始路径匹配".to_owned();
+        if trashed.is_some() {
+            evidence.push_str(" · 回收站目录项与 .trashinfo 配对");
+        }
+        // A carved record already includes the decoded path. Avoid duplicating
+        // long paths in the merged candidate's bounded evidence field.
+        if existing.is_none() && hit.journal_only.is_none() {
+            if let Some(description) = trash.descriptions.get(&id) {
+                evidence.push_str(" · ");
+                evidence.push_str(description);
+            }
         }
         if !info.proof.is_empty() {
             evidence.push_str(" · ");
@@ -906,7 +915,11 @@ pub fn recover(src: &Source, action: &str, targets: &HashMap<usize, usize>) -> R
         if hit.deleted != 0 || hit.journal_only.is_some() {
             evidence.push_str(" · 数据块空闲");
         }
-        let grade = if info.state == "full" && !hit.residual && hit.journal_only.is_none() {
+        let grade = if info.state == "full"
+            && !hit.residual
+            && hit.journal_only.is_none()
+            && !trashed.is_some_and(|s| s.residual)
+        {
             "B"
         } else {
             "C"

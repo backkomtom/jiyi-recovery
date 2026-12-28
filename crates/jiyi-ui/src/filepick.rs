@@ -115,6 +115,7 @@ pub enum PickPurpose {
         then_next_batch: bool,
     },
     WpsFolder,
+    RebuildDir(usize),
     ExportDir {
         report_only: bool,
         streams: bool,

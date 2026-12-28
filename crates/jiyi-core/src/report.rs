@@ -143,6 +143,17 @@ fn row(page: &mut impl Write, item: &Value, checks: &Value, only: bool) -> Resul
         text(&item["grade"]),
         text(&item["why"])
     );
+    if let Some(spans) = item["uncertain"].as_array().filter(|s| !s.is_empty()) {
+        evidence.push_str(" · 待核对区间（文件内偏移 + 长度，字节）");
+        for span in spans.iter().take(8) {
+            if let (Some(at), Some(len)) = (span[0].as_u64(), span[1].as_u64()) {
+                evidence.push_str(&format!(" {at}+{len}"));
+            }
+        }
+        if spans.len() > 8 {
+            evidence.push_str(" … 详见清单 uncertain 字段");
+        }
+    }
     if let Some(key) = item["assessment"].as_str().filter(|k| !k.is_empty()) {
         evidence.push_str(&format!(
             " · 恢复前检查 {} · {}",

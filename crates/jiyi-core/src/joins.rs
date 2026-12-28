@@ -214,6 +214,7 @@ fn reconstruct(data: &[u8], end: usize, budget: &mut usize) -> Option<Join> {
         kind,
         proof: "中央目录定位、各成员长度、解压及 CRC 通过",
         grade: "B",
+        uncertain: Vec::new(),
     })
 }
 pub fn archive(data: &[u8], budget: &mut usize) -> Option<Join> {

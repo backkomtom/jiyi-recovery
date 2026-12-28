@@ -178,6 +178,44 @@ impl App {
                     }
                 }
             },
+            JobDone::Rebuild { session, result } => {
+                self.session = Some(session);
+                match result {
+                    Ok(info) => {
+                        let dir = field(&info, "directory");
+                        let rate = &info["rate"];
+                        let source = if info["rate_assumed"] == true {
+                            "（估计）"
+                        } else {
+                            ""
+                        };
+                        let title = if info["audio_status"] == "recovered" {
+                            format!(
+                                "已重建视频 · AAC {} Hz · {} 声道",
+                                info["audio"]["sample_rate"], info["audio"]["channels"]
+                            )
+                        } else {
+                            "已生成无声视频".into()
+                        };
+                        self.open_modal(ModalKind::Message(MessageDialog {
+                            title,
+                            body: format!(
+                                "共 {} 帧，帧率 {}/{}{}。已回读核对副本。{}\n{}",
+                                number(&info, "frames"),
+                                rate[0],
+                                rate[1],
+                                source,
+                                field(&info, "warning"),
+                                core::clean(dir)
+                            ),
+                            tone: Tone::Info,
+                            icon: Icon::CheckCircle,
+                            open_dir: Some(PathBuf::from(dir)),
+                        }));
+                    }
+                    Err(e) => self.error_with_event("重建视频", e),
+                }
+            }
             JobDone::Export {
                 session,
                 result,
@@ -605,6 +643,7 @@ impl App {
                 });
                 let count = session.index.rows.len();
                 let notes = session.notes();
+                let fragment_action = session.fragment_action();
                 if status == Status::Stopped {
                     self.log(LogLevel::Warn, "扫描", "已停止");
                 } else if status == Status::Limit {
@@ -612,7 +651,50 @@ impl App {
                 } else {
                     self.log(LogLevel::Info, "扫描", &format!("完成 · {count} 项"));
                 }
-                if !notes.is_empty() {
+                let action = fragment_action.filter(|_| mode == "deep" && status != Status::Limit);
+                if let Some(label) = action {
+                    let title = if status == Status::Stopped {
+                        "扫描已停止"
+                    } else {
+                        "扫描已完成"
+                    };
+                    let mut body = format!("已找到 {count} 项候选。视频打不开，或图片、文档不完整时，可以尝试查找碎片。\n将单独检查整个来源，保留深扫断点，可能耗时较长。也可以稍后从“恢复工具”启动。");
+                    if !notes.is_empty() {
+                        body.push_str("\n\n");
+                        body.push_str(&notes);
+                    }
+                    self.open_modal(ModalKind::Confirm(ConfirmDialog {
+                        title: title.into(),
+                        body,
+                        confirm: label.into(),
+                        cancel: "查看结果".into(),
+                        tone: Tone::Info,
+                        icon: Icon::Layers,
+                        checked: false,
+                        require_check: None,
+                        action: ConfirmAction::Fragments,
+                    }));
+                } else if notes.is_empty() && mode != "deep" && status != Status::Limit {
+                    self.toast(
+                        Tone::Info,
+                        if fragment_action.is_some() {
+                            "文件不完整？可在恢复工具中查找碎片与视频"
+                        } else {
+                            "文件不完整？全区域深扫后可查找碎片与视频"
+                        },
+                    );
+                } else if !notes.is_empty() || status != Status::Limit {
+                    let mut notes = notes;
+                    if status != Status::Limit {
+                        if !notes.is_empty() {
+                            notes.push('\n');
+                        }
+                        notes.push_str(if fragment_action.is_some() {
+                            "视频打不开或文件不完整时，可在“恢复工具”中选择“查找碎片与视频”。"
+                        } else {
+                            "视频打不开或文件不完整时，可追加“深度扫描 · 全部区域”，保持全部类型、完整范围和不限对齐，再选择“查找碎片与视频”。"
+                        });
+                    }
                     self.open_modal(ModalKind::Message(MessageDialog {
                         title: "扫描提示".into(),
                         body: notes,
@@ -708,8 +790,19 @@ impl App {
                         }
                     }
                     Ok(()) => {
-                        self.log(LogLevel::Info, "查找碎片与视频", "完成");
-                        self.toast(Tone::Success, "碎片查找完成");
+                        let note = self
+                            .session
+                            .as_ref()
+                            .and_then(|s| s.points.get("deep"))
+                            .map(|p| p.fragment_note())
+                            .unwrap_or_default();
+                        if note.is_empty() {
+                            self.log(LogLevel::Info, "查找碎片与视频", "完成");
+                            self.toast(Tone::Success, "碎片查找完成");
+                        } else {
+                            self.log(LogLevel::Info, "查找碎片与视频", &note);
+                            self.toast(Tone::Info, format!("碎片查找完成，{note}"));
+                        }
                     }
                 }
             }
@@ -873,7 +966,7 @@ fn scan_status_distinguishes_stopped_lookup_from_limit_and_completion() {
     app.finish_session(op.clone(), Ok(()), Some(Status::Stopped));
     assert_eq!(app.logs.back().unwrap().detail, "已停止");
     assert!(
-        matches!(app.take_modal(), Some(ModalKind::Message(message)) if message.body == notice)
+        matches!(app.take_modal(), Some(ModalKind::Confirm(message)) if message.body.contains(notice) && matches!(message.action, ConfirmAction::Fragments))
     );
     assert!(app.unsaved && app.in_results);
     assert!(app.session.as_ref().unwrap().points["deep"].complete);
@@ -881,9 +974,23 @@ fn scan_status_distinguishes_stopped_lookup_from_limit_and_completion() {
     app.session.as_mut().unwrap().notice.clear();
     app.finish_session(op.clone(), Ok(()), Some(Status::Done));
     assert_eq!(app.logs.back().unwrap().detail, "完成 · 1 项");
+    assert!(
+        matches!(app.take_modal(), Some(ModalKind::Confirm(d)) if d.confirm == "查找碎片与视频")
+    );
 
+    app.session
+        .as_mut()
+        .unwrap()
+        .points
+        .get_mut("deep")
+        .unwrap()
+        .scope
+        .align = 4096;
+    app.finish_session(op.clone(), Ok(()), Some(Status::Done));
+    assert!(matches!(app.take_modal(), Some(ModalKind::Message(d)) if d.body.contains("不限对齐")));
     let session = app.session.as_mut().unwrap();
     let point = session.points.get_mut("deep").unwrap();
+    point.scope.align = 0;
     point.complete = false;
     point.limit_reached = "batch".into();
     app.finish_session(op, Ok(()), Some(Status::Limit));

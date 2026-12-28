@@ -196,7 +196,7 @@ impl SearchTerms {
             || field(&hit.name)
             || field(&hit.ext)
             || hit.alternates.iter().any(|s| field(s))
-            || reasons && field(&hit.why)
+            || (reasons || hit.ext == "trashinfo") && field(&hit.why)
     }
 }
 
@@ -785,6 +785,17 @@ mod progress_tests {
         index.rows[0].alternates.push("会议/预算.xlsx".into());
         index.merge_revision += 1;
         assert_eq!(count(&index), 1);
+    }
+
+    #[test]
+    fn ordinary_search_finds_a_trash_record_by_decoded_path() {
+        let record = Hit {
+            name: "恢复_002.trashinfo".into(),
+            ext: "trashinfo".into(),
+            why: "回收站记录 · 原路径：/home/user/桌面/clip 1.mp4".into(),
+            ..Hit::default()
+        };
+        assert!(SearchTerms::new("桌面 CLIP").matches(&record, false, &mut String::new()));
     }
 
     #[test]

@@ -1,11 +1,11 @@
 use super::*;
 
-fn atom(name: &[u8; 4], data: &[u8]) -> Vec<u8> {
+pub(crate) fn atom(name: &[u8; 4], data: &[u8]) -> Vec<u8> {
     let size = (data.len() as u32 + 8).to_be_bytes();
     [size.as_slice(), name, data].concat()
 }
 
-fn words(values: &[usize]) -> Vec<u8> {
+pub(crate) fn words(values: &[usize]) -> Vec<u8> {
     values
         .iter()
         .flat_map(|&n| (n as u32).to_be_bytes())
@@ -200,13 +200,13 @@ fn assert_exact(original: &[u8], disk: &[u8], kind: &str) {
     assert!(bytes == original);
 }
 
-fn avc_description() -> Vec<u8> {
+pub(crate) fn avc_description() -> Vec<u8> {
     let config = atom(b"avcC", &[1, 66, 0, 30, 0xff, 0, 0]);
     let visual = atom(b"avc1", &[vec![0; 78], config].concat());
     atom(b"stsd", &[words(&[0, 1]), visual].concat())
 }
 
-fn video_track(table: &[u8]) -> Vec<u8> {
+pub(crate) fn video_track(table: &[u8]) -> Vec<u8> {
     let header = atom(b"tkhd", &words(&[0, 0, 0, 1]));
     let handler = atom(b"hdlr", &[&[0; 8][..], b"vide"].concat());
     let media = atom(
@@ -358,4 +358,60 @@ fn avi_idx1_recovers_many_runs_but_rejects_changed_chunk_id() {
     let pos = find(&disk, b"idx1").unwrap();
     disk[pos + 8] = b'2';
     assert!(recover(&disk, &mut (32 * MIB)).is_none());
+}
+
+#[test]
+fn large_mp4_locates_a_gap_inside_a_slice_without_reading_a_gigabyte() {
+    // A sparse file keeps this regression small. The first two samples have
+    // normal index entries but are separated by a large span of other data.
+    let base = 3 * BLOCK;
+    let second = 1024 * MIB + 128;
+    let split = 1024 * MIB + 2 * BLOCK;
+    let third = second + 4 * BLOCK;
+    let end = third + BLOCK;
+    let brand = atom(b"ftyp", &[b'i', b's', b'o', b'm', 0, 0, 0, 0]);
+    let first = brand.len() + 8;
+    let table = [
+        avc_description(),
+        atom(b"stsz", &words(&[0, 0, 3, 256, 4 * BLOCK, BLOCK])),
+        atom(b"stts", &words(&[0, 1, 3, 1])),
+        atom(b"stsc", &words(&[0, 1, 1, 1, 1])),
+        atom(b"stco", &words(&[0, 3, first, second, third])),
+    ]
+    .concat();
+    let moov = atom(b"moov", &video_track(&table));
+    let mut source = Source::fixture(&[]);
+    source.size = base + end + BLOCK + moov.len();
+    let file = source.file.plain().unwrap();
+    let put = |pos: usize, data: &[u8]| file.write_all_at(data, (base + pos) as u64).unwrap();
+    put(0, &brand);
+    put(brand.len(), &words(&[end - brand.len()]));
+    put(brand.len() + 4, b"mdat");
+    for (pos, n) in [(first, 256), (second, 4 * BLOCK), (third + BLOCK, BLOCK)] {
+        put(pos, &vec![0x55; n + if pos == second { BLOCK } else { 0 }]);
+        put(pos, &words(&[n - 4]));
+        put(pos + 4, &[0x65]);
+    }
+    put(end + BLOCK, &moov);
+    let head = source.read_data(base, BLOCK).unwrap();
+    let run = |mut budget| large::recover(&source, base, &head, &mut budget).unwrap();
+    // All possible placements look legal. Do not pick one arbitrarily.
+    assert!(matches!(run(8 * MIB), large::Outcome::Uncertain));
+    put(split, &[0; BLOCK]);
+    let large::Outcome::Found(join) = run(8 * MIB) else {
+        panic!("missing large MP4")
+    };
+    assert_eq!(join.grade, "C");
+    assert_eq!(
+        join.ranges,
+        [(0, split), (split + BLOCK, end + moov.len() - split)]
+    );
+    assert!(matches!(
+        run(100),
+        large::Outcome::Limited(VideoIssue::ReadLimit)
+    ));
+    put(split + BLOCK, &[0; BLOCK]);
+    assert!(matches!(run(8 * MIB), large::Outcome::Uncertain));
+    put(end + BLOCK + 4, b"gone");
+    assert!(matches!(run(8 * MIB), large::Outcome::Search));
 }

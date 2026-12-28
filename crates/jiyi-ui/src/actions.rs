@@ -308,6 +308,7 @@ pub fn confirm_action(app: &mut App, action: ConfirmAction) {
         }
         ConfirmAction::ClearSettings => clear_settings(app),
         ConfirmAction::ExportRisk { target, purpose } => match purpose {
+            TargetPurpose::Rebuild(index) => begin_rebuild(app, target, index),
             TargetPurpose::Export {
                 report_only,
                 streams,
@@ -320,6 +321,7 @@ pub fn confirm_action(app: &mut App, action: ConfirmAction) {
         },
         ConfirmAction::ScanMode { mode, restart } => begin_scan_job(app, mode, restart),
         ConfirmAction::Assess => start_session_op(app, SessionOp::Assess),
+        ConfirmAction::Fragments => list_action(app, ListAct::Fragments),
         ConfirmAction::LogExport { path } => write_logs(app, &path),
         ConfirmAction::EnableRawErrors => {
             app.raw_errors = true;
@@ -938,7 +940,12 @@ pub fn list_action(app: &mut App, act: ListAct) {
             }
         }
         ListAct::Fragments => {
-            if app.session.is_none() {
+            if app
+                .session
+                .as_ref()
+                .and_then(Session::fragment_action)
+                .is_none()
+            {
                 return;
             }
             start_session_op(app, SessionOp::Fragments);
@@ -1370,6 +1377,31 @@ fn start_verify_run(app: &mut App, path: PathBuf, plan: Plan) {
 // 图片、导出、会话保存/载入、镜像
 // ---------------------------------------------------------------------------
 
+pub fn choose_rebuild_dir(app: &mut App, index: usize) {
+    let start = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/"));
+    open_picker(
+        app,
+        PickMode::folder("选择重建视频保存位置，推荐另一块物理磁盘", &start),
+        PickPurpose::RebuildDir(index),
+    );
+}
+
+fn begin_rebuild(app: &mut App, target: core::Target, index: usize) {
+    spawn_session(
+        app,
+        JobMeta::new(
+            "重建视频并回读核对",
+            target.dir.display().to_string(),
+            JobVisual::Generic,
+        )
+        .cancel("停止"),
+        move |s| files::rebuild_video(s, &target, index, None, None),
+        |session, result| JobDone::Rebuild { session, result },
+    );
+}
+
 pub fn start_export_flow(app: &mut App, report_only: bool) {
     if app.session.is_none() {
         return;
@@ -1687,6 +1719,16 @@ pub fn finish_pick(app: &mut App, purpose: PickPurpose, path: Option<PathBuf>) {
                     restore_single(app);
                     app.error(e);
                 }
+            }
+        }
+        PickPurpose::RebuildDir(index) => {
+            let Some(session) = &app.session else {
+                return;
+            };
+            match ops::prepare_target(&session.src, &path, false) {
+                Ok(t) if t.risk.is_empty() => begin_rebuild(app, t, index),
+                Ok(t) => confirm_target(app, t, TargetPurpose::Rebuild(index)),
+                Err(e) => app.error(e),
             }
         }
         PickPurpose::ImageDir { rescue, resume } => {
